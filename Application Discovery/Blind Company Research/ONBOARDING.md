@@ -19,11 +19,13 @@ For an existing setup, use the canonical config and keep its tracker, bindings a
 
 Use the [103-company starter](blind-companies.json) or bring a list. The starter ratings are historical and their original dates are unknown. Copy the reviewed targets to a private file and keep personal notes there. Reuse any existing private list.
 
-Confirm the [search profile](../ONBOARDING.md#confirm-the-search-profile) and rating threshold. Ask what roles the user is targeting and which title variants or adjacent roles to include. Confirm location, remote eligibility, work mode, job type, level and the maximum required experience. Record hard requirements and preferences. Ask once for criteria that apply across companies and record any company-specific exceptions.
+Ask once for target roles, title variants, adjacent roles, locations, work modes, remote eligibility, job type, level and the experience ceiling. Record requirements, preferences and company exceptions in the [search profile](../ONBOARDING.md#confirm-the-search-profile).
 
-Confirm separate base and stretch limits for standalone research. Use [tracker admission](../docs/handoffs.md#tracker-admission) when some research matches belong only in chat.
+Confirm the rating threshold and, for standalone research, base and stretch limits. Use [tracker admission](../docs/handoffs.md#tracker-admission) for matches that belong only in chat.
 
-For a fresh installation, create an owner-only `inputs/blind-search-sources.csv` in the private installation folder. Start with the [header below](#save-the-reusable-routes) and set its absolute path in `private.refs.blind_search_sources` in the draft profile before `init`. Bind the reviewed company list separately in `sources.rated_companies_path`. Reuse an existing route file and its path. If an installed profile lacks the binding, stage the route file privately and review the binding change through the [migration guide](../docs/upgrade-and-recovery.md).
+Before `init`, bind the private company list in `sources.rated_companies_path`. Create owner-only `inputs/blind-search-sources.csv` in the private installation using the [header below](#save-the-reusable-routes). Set its absolute path in the draft profile’s `private.refs.blind_search_sources`.
+
+Reuse a bound CSV. If an installed profile has no binding, stage the file privately and follow the [migration guide](../docs/upgrade-and-recovery.md).
 
 ## 3. Verify the selected tools and handoff
 
@@ -35,20 +37,20 @@ For a fresh installation, create an owner-only `inputs/blind-search-sources.csv`
 | Separate research chat | Its workspace and [handoff](../docs/handoffs.md#producer-handoff) to central |
 | Scheduled runs | The requested schedule, after tool checks and the pilot |
 
-Use `doctor --workflow blind` with the saved config and evidence. Central checks its own selected capabilities before saving. Run the [mandatory start check](run.md) before source access.
+Use `doctor --workflow blind` with the saved config and evidence. Central checks its own capabilities before saving. Run the [Blind start check](../docs/operations.md#start-a-discovery-source) before opening job sites.
 
 ## 4. Build reusable career URLs
 
-During setup, check every enabled company in the reviewed list against its confirmed search scope. Start with a representative employer to confirm the method, then work through the rest. Record an entry or a named gap for every company and scope.
+Start with one employer, then repeat for every enabled company and approved scope. Record a route or a specific gap for each.
 
-1. **Open the official jobs board.** Start at the company's careers page and follow its open-roles link, including an employer-linked hiring platform or parent-company board. Check that it lists postings for the intended employer or team. Record the working broad entry, one or more exact posting links or IDs, and any visible filters and pagination. Wait for results to load on dynamic pages.
-2. **Apply filters in the browser.** Use the board's controls one at a time for each approved scope, such as NYC and eligible U.S. remote. Try location, remote, team or keywords, employment type and level where available. Record the exact selected labels, the values the site puts in the address, and how the results change. Use the values observed on that site. Keep a broader route if titles, years of experience or level labels can hide eligible roles. Screen those requirements in the full postings.
-3. **Reopen the first-page URL in a clean tab.** Verify that it restores the intended filters and compare exact posting IDs with the original search. Open a representative posting and confirm its employer, role and location. If the address includes a selected job, session data or a later page, test a clean first-page URL before saving it. Save only a public URL that passes readback. Use the [portal checks](../support/toolkit/PORTALS.md#live-recipe-acceptance) to validate pagination and distinguish a real empty result from a loading or inaccessible page.
-4. **Save the route that worked.** If the filters persist, save the filtered URL. If they reset, reopen the public board and verify the clicks needed to reapply them. If a filtered board omits part of the scope, retain the verified broader board or a fallback for the omitted scope. Use official public search as a fallback when the board is blocked or a provider's company filter cannot be verified.
+1. Follow the employer’s careers link to its job board. Wait for the listings to load, then record the public board URL and sample posting IDs. On shared boards, confirm the employer or team.
+2. Apply supported filters one at a time. Record the labels, the URL values the site uses and how the results change. Keep a broader search if filters could hide eligible jobs. Check experience and other unsupported criteria in the full postings.
+3. Reopen the public first-page URL in a clean tab after removing any session data, selected job or later-page state. Check that the filters return and compare posting IDs. Open one posting to verify the employer, role and location. Use the [portal checks](../support/toolkit/PORTALS.md#live-recipe-acceptance) for pagination and empty results.
+4. Save the route below. Keep a broader board or fallback for any scope the filter misses.
 
 ### Save the reusable routes
 
-Use one row per route. Keep the employer name and rating from the reviewed list. Number `step` in the order the runner should try the routes, and use `scope` for the geography the route actually covers.
+Use one row per route, with the reviewed company name and rating. Set `step` to the order to try each route and `scope` to the geography it covers.
 
 ```csv
 step,company,rating,scope,source_type,url,search_or_filter,instructions
@@ -56,12 +58,12 @@ step,company,rating,scope,source_type,url,search_or_filter,instructions
 
 | `source_type` | What to save |
 | --- | --- |
-| `filtered_portal` | The verified first-page URL and restored filters. In `instructions`, note any additional screening or uncovered scopes. |
-| `job_board` | The working public listing URL, exact controls to reapply any filters, and how to reach more results. A broad HTML board works here. Record a structured source only when its public URL, results and pagination have been verified. |
-| `career_page` | The official starting page and the link or control that leads toward open jobs. |
-| `official_site_search` | An official search page or a query restricted to the official domain, with any limits. Open exact official postings before using a result. |
+| `filtered_portal` | First-page URL and the filters it restores. |
+| `job_board` | Public listing URL. If filters reset, save the tested clicks and how to reach more results. A rendered HTML board is enough. |
+| `career_page` | Official careers page and the link or control that leads to open jobs. |
+| `official_site_search` | Official search page or a query limited to the official domain when the board is blocked or the company filter fails. Verify exact postings. |
 
-Keep browser evidence in the private installation. Record the checked date, employer and scope, observed and reopened URLs, restored controls, sample posting IDs, pagination status and any blocker or resume step. Preserve existing CSV columns and fallback rows when updating the file. Verify the resulting list covers every enabled employer and flag routes still awaiting validation. A working first-page URL is reusable for discovery. Each run still needs to check live pagination and screen current postings.
+Keep the date, company, scope, observed and reopened URLs, restored filters, posting IDs, pagination status and blockers or resume steps in private evidence. Preserve existing CSV columns and fallback rows. Each run checks live pagination and screens current postings.
 
 ## 5. Pilot research, then save through central
 
@@ -69,7 +71,7 @@ Keep browser evidence in the private installation. Record the checked date, empl
 2. Verify the packet reached central. Have central save any accepted jobs and read them back. Record the actual [pilot evidence](../docs/agent-setup.md#5-pilot-the-selected-path).
 3. For an existing preference change, follow the [replacement-pilot steps](../docs/preferences.md). Use the coordinator schedule if running in coordinated mode. A separate Blind timer needs a central run to import its packets.
 
-Save the [private setup summary](../../ONBOARDING.md#your-setup-summary) with the actual config, company list, source CSV, route evidence, tracker and chat bindings, verified or pending checks, timing and exact run requests.
+Include the company list, CSV and route evidence in the [private setup summary](../../ONBOARDING.md#your-setup-summary).
 
 ## Use the results
 
@@ -77,4 +79,4 @@ Ask the research chat to follow the [Blind runbook](run.md). After a standalone 
 
 ## Change preferences
 
-Follow [preference updates](../docs/preferences.md) for company, policy and timing changes. Revalidate only the routes affected by changed criteria, company lists or careers sites. Preserve private list and history paths. Update the setup summary after verification.
+Follow [preference updates](../docs/preferences.md). Recheck affected routes when criteria, companies or career sites change, then update the setup summary.
