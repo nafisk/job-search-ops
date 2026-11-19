@@ -25,7 +25,7 @@ Set `discovery.coordinated` to `true` for a shared Gmail and Blind search profil
 
 - [LinkedIn alerts](docs/linkedin-alerts.md) verifies saved searches and Gmail delivery.
 - [Referral setup](docs/referrals.md) covers employer labels and reusable portal searches.
-- [Blind setup](<Blind Company Research/ONBOARDING.md>) covers company choices and rating policy.
+- [Blind setup](<Blind Company Research/ONBOARDING.md>) covers company choices, rating policy and building reusable career URLs from the confirmed filters.
 
 ## Connect only what you need
 

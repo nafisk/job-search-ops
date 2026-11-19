@@ -12,7 +12,9 @@ In coordinated mode, use the main search profile plus Blind's rating threshold a
 
 ## Reuse saved portal routes
 
-If `private.refs.blind_search_sources` points to a private CSV, match routes by reviewed employer and read them in order. Use the assigned location scope. The CSV fields are `step,company,scope,source_type,url,search_or_filter,instructions`. Route types are `career_page`, `job_board`, `filtered_portal` and `official_site_search`. Follow the [portal validation checks](../support/toolkit/PORTALS.md#live-recipe-acceptance) before relying on a saved route.
+Read `private.refs.blind_search_sources` from the runtime profile. Match CSV rows by reviewed employer and try them in `step` order for the assigned scope. Reopen `filtered_portal` URLs and check the selected controls. For a `job_board`, use its saved browser steps, if any. Use `career_page` and `official_site_search` rows to reach official postings when needed.
+
+For a fresh setup, [build the route list](ONBOARDING.md#4-build-reusable-career-urls) before the pilot. During a run, use the same procedure for missing or stale routes within the assignment. If a saved filter drops or results become inaccessible, use the broader board or official fallback and record remaining gaps. Follow the [portal validation checks](../support/toolkit/PORTALS.md#live-recipe-acceptance) before relying on any saved route.
 
 ## Every run
 

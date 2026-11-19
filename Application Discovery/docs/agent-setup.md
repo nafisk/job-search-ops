@@ -12,7 +12,7 @@ For discovery, complete the [search profile conversation](../ONBOARDING.md#confi
 - Put confirmed role families, preferred and excluded levels, and posting experience rules in `role_policy`. Set geography, remote countries, residency and relocation in `locations`. A target of two years maps to `preferred_required_years`; confirm the separate `max_required_years` before setting it.
 - Save approved requirements beyond the schema, such as employment type, onsite-only scope, hard target levels or stricter limits by role family, in a private note referenced by `private.refs.search_requirements`. Label each hard requirement or preference and its scope. Use that note in search setup and [screening](../support/toolkit/SCREENING.md). For multiple role families, the shared profile should cover every approved scope and the note can narrow individual families. Review later changes with [preferences](preferences.md) and refresh affected routes and policy versions.
 
-Prepare only selected sources. For referrals, [collect the private company list](referrals.md#choose-companies) before init. Follow [alert setup](linkedin-alerts.md) before freezing Gmail queries. Retain its raw setup evidence as `evidence/linkedin-alerts-setup.md` or an equivalent private reference. For Blind, use the [company and rating rules](<../Blind Company Research/run.md#setup>) and bind the reviewed private copy through `sources.rated_companies_path`.
+Prepare only selected sources. For referrals, [collect the private company list](referrals.md#choose-companies) before init. Follow [alert setup](linkedin-alerts.md) before freezing Gmail queries. Retain its raw setup evidence as `evidence/linkedin-alerts-setup.md` or an equivalent private reference. For Blind, [confirm company and search criteria and bind the private input files](<../Blind Company Research/ONBOARDING.md#2-choose-companies-and-job-criteria>) before init.
 
 ```sh
 python3 -m job_search_ops setup-plan --config /absolute/private/draft-config.json
@@ -48,7 +48,7 @@ Use the [producer handoff](handoffs.md#producer-handoff) to check private stagin
 
 ## 5. Pilot the selected path
 
-Run the [start check](operations.md#routine-operation) with a small genuine scope. For coordinated discovery, test the Gmail and Blind handoffs in one run. If referral matching is selected, verify the **Referral** value on saved jobs. For on-demand portals, [validate a saved portal search](referrals.md#build-links-for-repeat-runs) in a separate run. Check tracker readback, deduplication, manual edits and delivery. Record untested paths and any source waiting for its first alert. Keep fixtures in a disposable tracker.
+Run the [start check](operations.md#routine-operation). For a new Blind setup, [build reusable career URLs](<../Blind Company Research/ONBOARDING.md#4-build-reusable-career-urls>) for the reviewed companies and record gaps. Then pilot the selected workflows with a small genuine scope. For coordinated discovery, test the Gmail and Blind handoffs in one run. If referral matching is selected, verify the **Referral** value on saved jobs. For on-demand portals, [validate a saved portal search](referrals.md#build-links-for-repeat-runs) in a separate run. Check tracker readback, deduplication, manual edits and delivery. Record untested paths and any source waiting for its first alert. Keep fixtures in a disposable tracker.
 
 Use `first-pass-record` with actual [pilot evidence](native-evidence.md#first-pass-acceptance-and-delivery). The [preference guide](preferences.md) owns replacement pilots.
 
