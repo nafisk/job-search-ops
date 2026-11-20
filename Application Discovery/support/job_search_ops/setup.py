@@ -167,7 +167,7 @@ def _approved_policies(config, workbook_id=None):
     sources = {}
     plan = execution_plan(config)
     selected = plan["discovery"]
-    for source in ("email", "portal"):
+    for source in ("email", "portal", "linkedin"):
         if source in selected:
             sources[source] = copy.deepcopy(main)
     if "blind" in selected:
@@ -203,6 +203,8 @@ def setup_plan(config):
         permissions.append({"operation": "read_tracking", "source": source})
     if "email" in plan["discovery"]:
         permissions.append({"operation": "read_alerts", "source": "gmail"})
+    if "linkedin" in plan["discovery"]:
+        permissions.append({"operation": "read_linkedin_jobs", "browser": config["_profile"]["source_access"]["authenticated_browser"]})
     if plan["discovery"]:
         permissions.append({"operation": "public_research", "sources": plan["discovery"]})
     if plan["selectors"]["email_delivery"]:
@@ -427,7 +429,7 @@ def _runtime_profile(config, manifest):
         plan = execution_plan(config)
         enabled = {"sheets": plan["selectors"]["google_tracker"], "mail": plan["selectors"]["gmail_read"],
                    "calendar": "calendar" in plan["tracking"], "messages": "messages" in plan["tracking"],
-                   "browser": plan["selectors"]["authenticated_browser"]}
+                   "browser": plan["selectors"]["authenticated_browser"] or "linkedin" in plan["discovery"]}
         for name, selected in enabled.items():
             if not selected:
                 result["integrations"][name] = {"enabled": False, "required": False, "connection_ref": None, "expected_identity": None}
@@ -572,6 +574,9 @@ def render_prompts(config, manifest):
             f"Follow [report delivery](<{WORKFLOW_ROOT / 'docs/report.md'}>). Use compact filters and public posting links. Record coverage privately and surface actionable failures. "
             "Notify on meaningful changes, completion, failure or required user action.\n"
         )}
+    if "linkedin" in plan["discovery"]:
+        prompts["main"] += (f"Run [LinkedIn recommendations](<{WORKFLOW_ROOT / 'helpers/linkedin-discovery.md'}>) in the coordinator's selected external browser. "
+                            "Record an access gap and continue the independent sources if the signed-in session is unavailable.\n")
     for name, runbook in (("email", "email-discovery.md"), ("portals", "referral-portals.md")):
         if name in plan["chats"]:
             prompts[name] = gate("main") + prefix + (

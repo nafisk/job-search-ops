@@ -373,9 +373,13 @@
         "portals": {
           "type": "boolean"
         },
+        "linkedin": {
+          "type": "boolean",
+          "description": "Read personalized Jobs recommendations from the selected signed-in browser."
+        },
         "coordinated": {
           "type": "boolean",
-          "description": "Run selected email and Blind sources together. Referral portal searches are on demand."
+          "description": "Run selected email, LinkedIn recommendation and Blind sources together. Referral portal searches are on demand."
         }
       },
       "required": [

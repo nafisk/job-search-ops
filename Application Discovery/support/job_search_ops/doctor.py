@@ -93,17 +93,20 @@ def workflow_scope(config, workflow=None):
     elif workflow == "main" and not plan["coordinated"]:
         plan["source_files"] = [name for name in plan["source_files"] if name != "rated_companies_path"]
         plan["staging"] = [name for name in plan["staging"] if name != "staging/blind"]
-        plan["selectors"]["public_research"] = any(name in plan["discovery"] for name in ("email", "portal"))
+        plan["selectors"]["public_research"] = any(name in plan["discovery"] for name in ("email", "portal", "linkedin"))
     if workflow == "main":
         plan["selectors"]["scheduled"] = config["schedules"]["main"]["enabled"]
     return plan
 
 
 def required_capabilities(config, workflow=None):
-    selected = workflow_scope(config, workflow)["selectors"]
+    scope = workflow_scope(config, workflow)
+    selected = scope["selectors"]
+    linkedin_browser = workflow != "blind" and "linkedin" in scope["discovery"]
     result = []
     for original in capability_manifest()["capabilities"]:
-        if original["classification"] != "runtime" or not any(selected.get(name, False) for name in original["required_when"]):
+        active = any(selected.get(name, False) for name in original["required_when"])
+        if original["classification"] != "runtime" or not (active or linkedin_browser and original["id"] == "authenticated_browser"):
             continue
         capability = copy.deepcopy(original)
         for name, operations in capability.get("conditional_verification_operations", {}).items():
@@ -135,7 +138,7 @@ def _expected_identity(config, capability):
                "drive_setup": "sheets", "calendar": "calendar", "messages": "messages",
                "authenticated_browser": "browser"}.get(capability)
     if service:
-        return config["_profile"]["integrations"][service]["expected_identity"]
+        return config["_profile"]["integrations"].get(service, {}).get("expected_identity")
     return None
 
 
@@ -163,9 +166,12 @@ def run_doctor(config, observations=(), verify=None, now=None, check_staging=Fal
     """Report installed/connected/verified separately; never create live readiness."""
     probes = local_probes(config)
     requirements = required_capabilities(config, workflow)
+    scope = workflow_scope(config, workflow)
     selected = {x["id"] for x in requirements}
     messages_required = config["_profile"]["integrations"].get("messages", {}).get("required", False)
     blocking = selected - ({"messages"} if not messages_required else set())
+    if not scope["selectors"]["authenticated_browser"]:
+        blocking.discard("authenticated_browser")
     evidence = {}
     rejected = []
     not_requested = []
@@ -241,7 +247,6 @@ def run_doctor(config, observations=(), verify=None, now=None, check_staging=Fal
         ready = state in STAGES and STAGES[state] >= STAGES[capability["required_stage"]]
         checks.append({"capability": name, "state": state, "required_stage": capability["required_stage"],
                        "ready": ready, "blocking": name in blocking, "reason": reason})
-    scope = workflow_scope(config, workflow)
     for source in scope["source_files"]:
         path = config["sources"][source]
         available = path is not None and Path(path).is_file() and not Path(path).is_symlink()

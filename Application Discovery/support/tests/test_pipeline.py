@@ -218,6 +218,42 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(queue.pending(self.root), [])
         self.assertEqual(sheets.verify_and_commit(self.root, journal["journal_id"], self.connector.snapshot()), receipt)
 
+    def test_linkedin_discovery_validates_title_link_and_merges_with_email(self):
+        from job_search_ops import discovery_export
+
+        settings = policies()
+        linkedin = packet("linkedin", "linkedin-run", "linkedin:123", "preferences:123")
+        job = linkedin["jobs"][0]
+        canonical = "https://www.linkedin.com/jobs/view/123/"
+        job.update(provider="LinkedIn", source_job_id="123", url=canonical)
+        job["sightings"].append({"id": "premium:123", "observed_at": STAMP})
+        for evidence in job["qualification"]["evidence"].values():
+            evidence["url"] = canonical
+
+        with self.assertRaisesRegex(queue.ProtocolError, "enabled approved policy"):
+            queue.enqueue(self.root, linkedin)
+        queue.configure_policies(self.root, WORKBOOK, settings | {"linkedin": settings["email"]})
+        for invalid in ("https://www.linkedin.com/jobs/search-results/?currentJobId=123",
+                        "https://www.linkedin.com/jobs/view/456/"):
+            bad_packet = copy.deepcopy(linkedin)
+            bad_packet["jobs"][0]["url"] = invalid
+            with self.assertRaisesRegex(queue.ProtocolError, "canonical job detail URL"):
+                queue.enqueue(self.root, bad_packet)
+
+        _, receipt = self.save(linkedin)
+        self.assertEqual(receipt["new_jobs"][0]["source"], "linkedin")
+        self.assertEqual(receipt["new_jobs"][0]["url"], canonical)
+        self.assertEqual(receipt["new_source_events"], 2)
+        email = copy.deepcopy(linkedin)
+        email.update(source="email", packet_id="email-run")
+        email["policy"]["source"] = "email"
+        email["jobs"][0]["sightings"] = [{"id": "email:123", "observed_at": STAMP}]
+        _, receipt = self.save(email)
+        self.assertEqual(receipt["new_jobs"], [])
+        self.assertEqual(self.value(4, "Seen Count"), 3)
+        tabs = discovery_export._posting_tabs(queue.storage(self.root), WORKBOOK, "UTC")
+        self.assertEqual(len(tabs["LinkedIn Alerts"]["rows"]), 1)
+
     def test_native_jobs_table_keeps_its_dropdown_on_insert(self):
         tab = self.connector.tab("Jobs")
         tab["tables"] = [{

@@ -97,6 +97,9 @@ def _posting_tabs(base, workbook_id, timezone):
     findings = {source: {} for source in TABS}
     for packet in _accepted_packets(base, workbook_id):
         source = packet["source"]
+        if source == "linkedin":
+            # The optional export template covers alerts, rated companies and referrals.
+            continue
         for job in packet["jobs"]:
             key = aliases.get(job["job_key"]) or urls.get(job["url"])
             require(key is not None, "export", "missing accepted role identity")

@@ -20,6 +20,9 @@ from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 
+DISCOVERY_SOURCES = frozenset({"email", "portal", "blind", "linkedin"})
+
+
 class ProtocolError(ValueError):
     """An input, ownership condition, or reconciliation is unsafe."""
 
@@ -149,7 +152,7 @@ def validate_packet(value):
     if not isinstance(p, dict) or p.get("schema_version") != 1:
         raise ProtocolError("Packet schema_version must be 1")
     identifier(p.get("packet_id"), "packet_id")
-    if p.get("source") not in {"email", "portal", "blind"}:
+    if p.get("source") not in DISCOVERY_SOURCES:
         raise ProtocolError("Unknown packet source")
     identifier(p.get("workbook_id"), "workbook_id")
     timestamp(p.get("observed_at"))
@@ -176,6 +179,10 @@ def validate_packet(value):
         url(job.get("url"))
         if job.get("provider") not in {"LinkedIn", "Simplify", "Official ATS"}:
             raise ProtocolError("Unknown job provider")
+        if p["source"] == "linkedin":
+            posting = re.fullmatch(r"https://www\.linkedin\.com/jobs/view/(\d+)/", job["url"])
+            if (job["provider"] != "LinkedIn" or not posting or posting[1] != job["source_job_id"]):
+                raise ProtocolError("LinkedIn Jobs needs a canonical job detail URL and its matching source job ID")
         for field in ("level", "experience", "target_fit", "referral_contact", "notes"):
             text(job.get(field, ""), field, empty=True)
         if not isinstance(job.get("referral_hold", False), bool):
@@ -276,7 +283,7 @@ def configure_policies(root, workbook_id, sources, timezone="UTC"):
     """Setup-only binding from the human-reviewed profile, never worker output."""
     identifier(workbook_id, "workbook_id")
     ZoneInfo(timezone)
-    if not isinstance(sources, dict) or not sources or not set(sources) <= {"email", "portal", "blind"}:
+    if not isinstance(sources, dict) or not sources or not set(sources) <= DISCOVERY_SOURCES:
         raise ProtocolError("Invalid enabled policy sources")
     for source, policy in sources.items():
         identifier(policy.get("id"), "policy id")

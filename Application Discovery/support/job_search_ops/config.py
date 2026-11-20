@@ -127,12 +127,13 @@ def execution_plan(config):
     discovery = {"email": modules["main"], "portals": modules["main"]} if legacy else config["discovery"]
     tracking = {"gmail": modules["main"]} if legacy else config["tracking"]
     tracker = {"provider": "google_sheets", "path": None} if legacy else config["tracker"]
-    sources = [name for name, enabled in (("email", discovery["email"]), ("portal", discovery["portals"]), ("blind", modules["blind"])) if enabled]
+    sources = [name for name, enabled in (("email", discovery["email"]), ("portal", discovery["portals"]),
+                                         ("blind", modules["blind"]), ("linkedin", discovery.get("linkedin", False))) if enabled]
     coordinated = discovery.get("coordinated", False)
     daily_sources = [source for source in sources if source != ("portal" if coordinated else "blind")]
     referral_lookup = coordinated and bool(sources) and config["sources"]["referral_companies_path"] is not None
     tracked = [name for name, enabled in (("gmail", tracking["gmail"]), ("calendar", modules["calendar"]), ("messages", modules["messages"])) if enabled]
-    chats = ["central"] + ["portals" if x == "portal" else x for x in sources]
+    chats = ["central"] + ["portals" if x == "portal" else x for x in sources if x != "linkedin"]
     schedules = [name for name, entry in config["schedules"].items() if entry["enabled"]]
     source_files = [name for name, enabled in (("referral_companies_path", discovery["portals"] or referral_lookup), ("rated_companies_path", modules["blind"])) if enabled]
     browser = config.get("_profile", {}).get("integrations", {}).get("browser", {})
@@ -211,8 +212,10 @@ def load_config(path):
     else:
         require(value["modules"]["main"], "modules.main", "the central coordinator is required")
         for name, fields in (("discovery", "email portals"), ("tracking", "gmail")):
-            if name == "discovery" and "coordinated" in value[name]:
-                fields += " coordinated"
+            if name == "discovery" and isinstance(value[name], dict):
+                for field in ("coordinated", "linkedin"):
+                    if field in value[name]:
+                        fields += " " + field
             keys(value[name], fields, name)
             require(all(type(x) is bool for x in value[name].values()), name, "expected booleans")
         keys(value["tracker"], "provider path", "tracker")
@@ -233,7 +236,6 @@ def load_config(path):
             value["tracker"]["path"] = str(target)
         else:
             require(value["tracker"]["path"] is None, "tracker.path", "Google tracker uses its verified native ID, not a local path")
-        require(value["discovery"]["email"] or value["discovery"]["portals"] or value["modules"]["blind"] or value["tracking"]["gmail"] or value["modules"]["calendar"] or value["modules"]["messages"], "modules", "select discovery or at least one tracking source")
     # Validate the choices used by execution_plan before deriving any selectors.
     keys(value["report"], "delivery send_opt_in", "report")
     keys(value["adapters"], "html_parser simplify_decoder spreadsheet_templates", "adapters")
@@ -244,6 +246,8 @@ def load_config(path):
     if not legacy and value["discovery"].get("coordinated"):
         require(not value["schedules"]["blind"]["enabled"], "schedules.blind", "coordinated discovery uses the main schedule")
     plan = execution_plan({**value, "_profile": profile})
+    if not legacy:
+        require(plan["discovery"] or plan["tracking"], "modules", "select discovery or at least one tracking source")
     if plan["coordinated"] and value["schedules"]["main"]["enabled"]:
         require(plan["daily_discovery"] or plan["tracking"], "schedules.main", "select a daily discovery or tracking source")
     if plan["discovery"]:

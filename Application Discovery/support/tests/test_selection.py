@@ -118,6 +118,40 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "coordinated discovery uses the main schedule"):
             self.load()
 
+    def test_linkedin_selection_uses_central_browser_with_scoped_readiness(self):
+        self.local()
+        self.h.settings["tracking"]["gmail"] = False
+        self.h.settings["discovery"]["linkedin"] = True
+        self.h.profile["integrations"]["browser"] = {"enabled": False, "required": False,
+                                                       "connection_ref": None, "expected_identity": None}
+        cfg = self.load()
+        plan = config.execution_plan(cfg)
+        self.assertEqual(plan["discovery"], ["linkedin"])
+        self.assertEqual(plan["daily_discovery"], ["linkedin"])
+        self.assertEqual(plan["chats"], ["central"])
+        self.assertEqual(plan["staging"], [])
+        self.assertEqual(setup._approved_policies(cfg)["sources"]["linkedin"]["id"], "core")
+        self.assertIn({"operation": "read_linkedin_jobs", "browser": cfg["_profile"]["source_access"]["authenticated_browser"]},
+                      setup.setup_plan(cfg)["permissions_to_review"])
+        report = doctor.run_doctor(cfg, workflow="main")
+        checks = {check["capability"]: check for check in report["checks"]}
+        self.assertIn("public_research", checks)
+        self.assertFalse(checks["authenticated_browser"]["ready"])
+        self.assertFalse(checks["authenticated_browser"]["blocking"])
+        self.assertNotIn("gmail_read", checks)
+        manifest = {"resources": {key: {"status": "verified", "resource_id": key}
+                                  for key in ("tracker:tracker", "chat:central")}}
+        self.assertIn("helpers/linkedin-discovery.md", setup.render_prompts(cfg, manifest)["main"])
+
+        self.h.profile["integrations"]["browser"] = {"enabled": True, "required": True,
+                                                       "connection_ref": "external-browser", "expected_identity": "alex@example.invalid"}
+        report = doctor.run_doctor(self.load(), workflow="main")
+        self.assertTrue(next(check for check in report["checks"] if check["capability"] == "authenticated_browser")["blocking"])
+
+        self.h.settings["discovery"]["linkedin"] = "yes"
+        with self.assertRaisesRegex(config.ConfigError, "discovery: expected booleans"):
+            self.load()
+
     def test_local_public_only_needs_no_google_identity_and_ignores_unused_evidence(self):
         self.local()
         self.h.settings["discovery"]["portals"] = True

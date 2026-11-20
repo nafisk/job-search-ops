@@ -27,6 +27,7 @@ Application Discovery/docs/tracking.md
 Application Discovery/docs/upgrade-and-recovery.md
 Application Discovery/docs/verification.md
 Application Discovery/helpers/email-discovery.md
+Application Discovery/helpers/linkedin-discovery.md
 Application Discovery/helpers/referral-portals.md
 Application Discovery/run.md
 Application Discovery/sheets/discovery-export.xlsx

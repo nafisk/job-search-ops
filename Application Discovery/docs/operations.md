@@ -32,7 +32,7 @@ Use [the report guide](report.md) for which receipts and source gaps to include.
 
 ## Start a discovery source
 
-Use the [start check below](#routine-operation) with `main` for email and referrals or `blind` for rated companies. A helper without private-root access needs central's fresh passing check for that assignment.
+Use the [start check below](#routine-operation) with `main` for email, LinkedIn Jobs and referrals or `blind` for rated companies. A helper without private-root access needs central's fresh passing check for that assignment.
 
 Freeze scope and policy. Reserve an attempt before each tool call and keep its query, message ID, URL or cursor and outcome. Report coverage and gaps through the [shared handoff](handoffs.md#producer-handoff).
 

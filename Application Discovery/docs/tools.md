@@ -18,6 +18,7 @@ The central chat always coordinates the selected work. Other chats, browser acce
 | Google Sheets tracker | Native Google Drive/Sheets identity, import, metadata/CellData read and checked batch writes. Verify the account, selected workbook, seven-tab schema, links and manual-field preservation. |
 | [Discovery export](discovery-export.md) | Local Excel uses the same spreadsheet runtime as the Excel tracker. Google Sheets uses the connected account, native import, metadata and checked batch writes on the separate export workbook. |
 | Email alerts | Gmail identity, labels/search, full message/MIME reads and pagination. No mail mutations. |
+| [LinkedIn Jobs](../helpers/linkedin-discovery.md) | The coordinator's authorized, signed-in external Chrome or Edge session. Verify the selected identity and the two Jobs sections. Report browser access gaps and continue independent sources. |
 | Referral portals or [Blind research](<../Blind Company Research/run.md>) | Public search/open, official pages and a supported public HTTP/browser reader. Optional [curl](https://curl.se/download.html) is unnecessary when a native reader works. Verify scope, pagination and exact job details. |
 | Gmail tracking | Gmail reads for exact-role receipts, replies and Sent history. Independent of email-alert discovery; no mail mutations. |
 | Calendar tracking | Native Google Calendar connection, selected calendars, bounded event search/read and identity checks. No booking, RSVP or event changes. |

@@ -15,7 +15,8 @@ Version two makes each branch explicit:
 | `tracker.provider` | `google_sheets` or `local_xlsx`. |
 | `tracker.path` | Null for Google. Local Excel uses an absolute `.xlsx` path in the private instance or in a separate owner-only workbook folder outside the repo. |
 | `discovery.email`, `discovery.portals` | Select email alerts and referral portal research independently. |
-| `discovery.coordinated` | Use one search profile for selected Gmail alerts and Blind research. Run selected referral portals on request. |
+| `discovery.linkedin` | Optional. Read personalized LinkedIn Jobs recommendations in the coordinator's selected signed-in browser. Omitted settings keep this source off. |
+| `discovery.coordinated` | Use one search profile for selected Gmail alerts, LinkedIn recommendations and Blind research. Run selected referral portals on request. |
 | `modules.blind` | Choose rated-company discovery separately. |
 | `tracking.gmail`, `modules.calendar`, `modules.messages` | Independently choose tracking sources. None is inferred from discovery. |
 | `tracker_admission` | Optional [tracker save rule](../../docs/handoffs.md#tracker-admission). Applies the same stated-years and level gate to all selected discovery sources. |

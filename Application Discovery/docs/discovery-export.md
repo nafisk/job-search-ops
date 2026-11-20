@@ -2,6 +2,8 @@
 
 The [export template](../sheets/discovery-export.xlsx) lists saved jobs under LinkedIn Alerts, Blind Research and Referral Portals, with Targets at the top of each tab. Set **Application status** by hand to **Not applied**, **Applied** or **On hold**.
 
+Jobs found through [the signed-in LinkedIn Jobs source](../helpers/linkedin-discovery.md) appear in the shared tracker and the discovery brief. The optional export uses the three template sources above.
+
 ## Set up a destination
 
 Confirm the export destination for the user's saved discovery history. Use their private `config.json`.

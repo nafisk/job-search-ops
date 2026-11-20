@@ -19,9 +19,11 @@ Reuse saved answers and ask one choice at a time. Select at least one discovery 
 
 For discovery, use [résumé intake](docs/resume-intake.md) to confirm experience, preferences and search requirements. Tracking-only setup can skip this.
 
-Set `discovery.coordinated` to `true` for a shared Gmail and Blind search profile. Use the main schedule if requested. Set `discovery.portals` to `true` for on-demand portal searches. The private list supports referral labels whether portal searches are enabled or disabled.
+Set `discovery.coordinated` to `true` for a shared Gmail and Blind search profile. Set `discovery.linkedin` to `true` to add the signed-in LinkedIn Jobs lists to selected discovery. Use the main schedule if requested. Set `discovery.portals` to `true` for on-demand portal searches. The private list supports referral labels whether portal searches are enabled or disabled.
 
 ## Prepare selected sources
+
+- [LinkedIn Jobs](helpers/linkedin-discovery.md) reads job-title links from up to five pages of each personalized Jobs list in the authorized browser.
 
 - [LinkedIn alerts](docs/linkedin-alerts.md) verifies saved searches and Gmail delivery.
 - [Referral setup](docs/referrals.md) covers employer labels and reusable portal searches.
