@@ -20,12 +20,13 @@ An installation can opt into a stricter save rule independently of its research 
 {
   "tracker_admission": {
     "required_years_below": 3,
+    "allow_unstated_years": true,
     "excluded_levels": ["senior", "sr", "staff", "lead", "principal", "manager", "director"]
   }
 }
 ```
 
-The exclusive ceiling admits a stated 2.5-year minimum and blocks 3 years or an unstated minimum. Review every applicable mandatory overall and specialty clause and the applicant's viable degree branch. Put the highest applicable minimum from the accepted branch in `qualification.required_years`. Use the lower bound of an approved explicit range. Hold unread, unclear or conflicting requirements for review. Compare the configured level exclusions with the reviewed `job.level`. Classify ambiguous and numbered titles from duties and requirements.
+The exclusive ceiling admits a stated 2.5-year minimum and blocks 3 years. Set `allow_unstated_years` to admit a fully reviewed posting with no numeric minimum when the source policy permits it too. The default requires a stated minimum. Review every applicable mandatory overall and specialty clause and the applicant's viable degree branch. Put the highest applicable minimum from the accepted branch in `qualification.required_years` or use null for an unstated minimum. Use the lower bound of an approved explicit range. Hold unread, unclear or conflicting requirements for review. Compare the configured level exclusions with the reviewed `job.level`. Classify ambiguous and numbered titles from duties and requirements.
 
 Before handoff, leave out any finding that fails this rule. A Blind role can still qualify for its chat report as a three-year stretch. Label it report-only, keep its evidence and seen history, and omit it from save packets and save retries. The queue checks admission again against the bound policy. Existing tracker records, manual fields and historical decisions are preserved.
 

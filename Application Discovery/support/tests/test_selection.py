@@ -302,6 +302,20 @@ class SelectionTests(unittest.TestCase):
                         queue.enqueue(self.h.root, proposal)
         self.assertEqual(len(queue.pending(self.h.root)), 3)
 
+        approved["tracker_admission"]["allow_unstated_years"] = True
+        queue.atomic(self.h.root / "state/approved-policies.json", approved)
+        proposal = packet("email", packet_id="unstated-years")
+        proposal["policy"].update(id=approved["sources"]["email"]["id"], version=approved["sources"]["email"]["version"])
+        proposal["workbook_id"] = "shared-workbook"
+        proposal["jobs"][0]["qualification"]["required_years"] = None
+        proposal["jobs"][0]["level"] = "Mid"
+        queue.enqueue(self.h.root, proposal)
+        self.assertEqual(len(queue.pending(self.h.root)), 4)
+        approved["sources"]["email"]["allow_unstated_years"] = False
+        queue.atomic(self.h.root / "state/approved-policies.json", approved)
+        with self.assertRaisesRegex(queue.ProtocolError, "Approved policy does not allow unstated"):
+            queue.enqueue(self.h.root, proposal)
+
     def test_both_report_channels_require_opt_in_and_bound_recipient(self):
         self.h.settings["report"].update(delivery="both", send_opt_in=False)
         with self.assertRaisesRegex(config.ConfigError, "opt-in"):

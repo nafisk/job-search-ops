@@ -339,8 +339,10 @@ def validate_policy(base, packet):
             if qualification["tier"] == "stretch" and (years is None or years <= base_years):
                 raise ProtocolError("Blind stretch tier requires verified experience above its base ceiling")
         if admission is not None:
-            if years is None or years >= admission["required_years_below"]:
+            if years is None and not admission.get("allow_unstated_years", False):
                 raise ProtocolError("Tracker admission requires a stated mandatory minimum below its exclusive ceiling")
+            if years is not None and years >= admission["required_years_below"]:
+                raise ProtocolError("Mandatory experience reaches the tracker admission's exclusive ceiling")
             level = job.get("level", "").strip().casefold()
             if level in {"", "unknown", "unclear", "unconfirmed"}:
                 raise ProtocolError("Tracker admission requires a verified level")

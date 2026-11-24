@@ -116,13 +116,21 @@ def _build_plan(old, new, manifest):
     _check_scope(old, new)
     require(not manifest.get("preferences_update", {}).get("pending_schedules"), "preferences", "finish the pending schedule reconciliation before another preference update")
     old_plan, new_plan = execution_plan(old), execution_plan(new)
-    missing = [key for key in setup._needed_bindings(new) if manifest["resources"].get(key, {}).get("status") != "verified"]
-    # Verify new connections and chats through setup before updating preferences.
-    require(not missing, "preferences", "complete verified tracker and selected chat bindings before updating; new unbound helpers require separate reviewed setup")
-    prompts = setup.render_prompts(new, manifest)
-    workbook = manifest["resources"]["tracker:tracker"]["resource_id"]
     changes = _changes(_snapshot(old), _snapshot(new))
     require(bool(changes), "preferences", "no changes selected")
+    # A workbook-only installation already runs through an external coordinator.
+    # Limit updates here to the admission rule and its versions. A binding, source,
+    # schedule or account change still goes through reviewed setup.
+    local_fields = {"config.tracker_admission", "config.blind_policy.version", "profile.role_policy.version"}
+    workbook_only = (setup._workbook_only_binding(old, manifest)
+                     and any(item["field"].startswith("config.tracker_admission") for item in changes)
+                     and all(item["field"] in local_fields or item["field"].startswith("config.tracker_admission.")
+                             for item in changes))
+    missing = [key for key in setup._needed_bindings(new) if manifest["resources"].get(key, {}).get("status") != "verified"]
+    # Verify new connections and chats through setup before updating preferences.
+    require(not missing or workbook_only, "preferences", "complete verified tracker and selected chat bindings before updating; new unbound helpers require separate reviewed setup")
+    prompts = {} if workbook_only else setup.render_prompts(new, manifest)
+    workbook = manifest["resources"]["tracker:tracker"]["resource_id"]
     actions = _schedule_actions(old, new, manifest, prompts)
     # Timing-only updates can reuse their accepted pilot. Operational changes
     # retain historical acceptance but need a pilot for the new selected scope.
@@ -147,6 +155,9 @@ def _build_plan(old, new, manifest):
             "effects": ["Update private preferences, execution plan, runtime profile and selected prompts; preserve tracker, history, receipts and resource bindings."],
             "connected_effects": [],
             "next_action": "Review changes, finish in-flight runs and deliveries, then apply with the exact expected digest. Follow returned schedule actions separately; local apply never changes a schedule."}
+    if workbook_only:
+        plan["workbook_only_policy_update"] = True
+        plan["effects"] = ["Update local tracker admission, policy versions and runtime profile. External prompts, bindings and history are retained."]
     plan["update_id"] = setup.digest(plan)
     return plan
 
@@ -200,7 +211,8 @@ def _writes(new, plan):
     values = {"config.json": public_settings(new), "profile.json": new["_profile"],
               "state/approved-policies.json": plan["new_policies"]}
     writes = {name: _json_body(value) for name, value in values.items()}
-    files, manifest["prompts"] = setup.runtime_artifacts(new, manifest)
+    workbook_only = plan.get("workbook_only_policy_update") is True
+    files, manifest["prompts"] = setup.runtime_artifacts(new, manifest, include_prompts=not workbook_only)
     writes.update(files)
     for name in set(plan["manifest_before"].get("prompts", {})) - set(manifest["prompts"]):
         writes["prompts/" + name + ".md"] = "This source is disabled in execution-plan.json. Do not run it or use its accounts. Existing evidence and bindings are retained for history.\n"
@@ -208,6 +220,8 @@ def _writes(new, plan):
     manifest["preferences_update"] = {"update_id": plan["update_id"], "digest": plan["new_digest"],
                                       "pilot_required": list(plan["pilot_required"]), "pilot_passes": {},
                                       "pending_schedules": [a for a in plan["schedule_actions"] if a["action"] == "update_existing"]}
+    if workbook_only:
+        manifest["preferences_update"]["workbook_only_policy_update"] = True
     writes["installation.json"] = _json_body(manifest)
     return writes
 

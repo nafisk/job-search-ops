@@ -41,6 +41,8 @@ Supply that same flag to the pilot's `enqueue`, `prepare`, `tracking-prepare`, `
 
 Reuse unaffected pilot evidence for timing-only changes. Reconcile a requested pause immediately.
 
+An existing Excel installation run by an external coordinator can update its tracker admission rule and policy versions with the verified workbook binding as its only CLI resource. The plan leaves external prompts and schedules with their owner. Verify the existing scheduler and its report destination on that host. Use the exact update ID and actual workbook and delivery readback for its replacement pilots. This records acceptance of the changed policy only. Managed chats, prompts, first-time setup and source, account or schedule changes still use the regular binding process.
+
 ## Schedules
 
 Local apply does **not** activate, pause, recreate or delete any automation. An existing timer may remain active, but the durable execution gate stops affected work before source access. Every scheduled invocation must run the [start check](operations.md#routine-operation).

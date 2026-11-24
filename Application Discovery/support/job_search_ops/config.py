@@ -173,7 +173,12 @@ def load_config(path):
     keys(value, fields, "installation")
     if "tracker_admission" in value:
         admission = value["tracker_admission"]
-        keys(admission, "required_years_below excluded_levels", "tracker_admission")
+        admission_fields = "required_years_below excluded_levels"
+        if isinstance(admission, dict) and "allow_unstated_years" in admission:
+            admission_fields += " allow_unstated_years"
+            require(type(admission["allow_unstated_years"]) is bool,
+                    "tracker_admission.allow_unstated_years", "expected a boolean")
+        keys(admission, admission_fields, "tracker_admission")
         ceiling = admission["required_years_below"]
         require(type(ceiling) in (int, float) and 0 < ceiling <= 100,
                 "tracker_admission.required_years_below", "expected a positive exclusive ceiling up to 100")

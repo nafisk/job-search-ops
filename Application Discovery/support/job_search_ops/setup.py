@@ -383,6 +383,18 @@ def _needed_bindings(config):
     return ["tracker:tracker"] + ["chat:" + name for name in execution_plan(config)["chats"]]
 
 
+def _workbook_only_binding(config, manifest):
+    """Recognize an existing local installation whose runner is managed elsewhere."""
+    resources = manifest["resources"]
+    workbook = resources.get("tracker:tracker", {})
+    return (config["schema_version"] == 2 and config["tracker"]["provider"] == "local_xlsx"
+            and not execution_plan(config)["schedules"] and not manifest["prompts"]
+            and set(resources) == {"tracker:tracker"} and workbook.get("status") == "verified"
+            and workbook.get("provider") == "local_xlsx"
+            and workbook.get("path") == config["tracker"]["path"]
+            and workbook.get("resource_id") == "local:" + config["installation_id"])
+
+
 def record_local_tracker(config, evidence):
     """Bind an existing setup intent only after inspecting the actual local XLSX."""
     from .local_excel import inspect_workbook, verify_binding
@@ -481,7 +493,12 @@ def record_first_pass(config, workflow, receipt, verify, *, now=None):
     require(evidence.get("delivery") == expected_delivery, "first pass", "selected output readback is not verified")
     with _locked(config) as root:
         manifest = _manifest(root, config)
-        for key in _needed_bindings(config):
+        update = manifest.get("preferences_update", {})
+        local_policy_pilot = (update.get("workbook_only_policy_update") is True and
+                              _workbook_only_binding(config, manifest) and
+                              workflow in (set(update.get("pilot_required", [])) | set(update.get("pilot_passes", {}))) and
+                              evidence.get("preferences_update_id") == update.get("update_id"))
+        for key in (["tracker:tracker"] if local_policy_pilot else _needed_bindings(config)):
             _bound(manifest, key)
         require(evidence.get("workbook_id") == _bound(manifest, "tracker:tracker"), "first pass", "wrong shared workbook")
         if execution_plan(config)["tracker"]["provider"] == "local_xlsx":
@@ -490,7 +507,6 @@ def record_first_pass(config, workflow, receipt, verify, *, now=None):
             require(evidence.get("tracker_file_sha256") == current.raw["file_sha256"], "first pass", "local tracker bytes differ from accepted pilot readback")
         saved = {"run_id": receipt.resource_id, "checked_at": receipt.checked_at,
                  "receipt_digest": digest(asdict(receipt)), "accepted_manifest_sha256": value}
-        update = manifest.get("preferences_update", {})
         if workflow in update.get("pilot_required", []) or (evidence.get("preferences_update_id") == update.get("update_id") and workflow in update.get("pilot_passes", {})):
             require(evidence.get("preferences_update_id") == update["update_id"], "first pass", "pilot evidence must bind the current preferences_update_id")
             prior = update.setdefault("pilot_passes", {}).get(workflow)
@@ -499,7 +515,8 @@ def record_first_pass(config, workflow, receipt, verify, *, now=None):
                 return prior
             update["pilot_passes"][workflow] = saved
             update["pilot_required"].remove(workflow)
-            manifest["first_passes"].setdefault(workflow, saved)
+            if not local_policy_pilot:
+                manifest["first_passes"].setdefault(workflow, saved)
             _atomic_json(root / "installation.json", manifest)
             return saved
         old = manifest["first_passes"].get(workflow)
@@ -600,10 +617,10 @@ def render_prompts(config, manifest):
     return prompts
 
 
-def runtime_artifacts(config, manifest):
+def runtime_artifacts(config, manifest, *, include_prompts=True):
     """Return setup artifacts and prompt bindings for the caller to save."""
     root = Path(config["instance_root"])
-    prompts = render_prompts(config, manifest)
+    prompts = render_prompts(config, manifest) if include_prompts else {}
     values = {"execution-plan.json": execution_plan(config),
               "runtime-profile.json": _runtime_profile(config, manifest)}
     files = {name: json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"

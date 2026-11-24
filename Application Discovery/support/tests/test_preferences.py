@@ -263,6 +263,55 @@ class PreferencesTests(unittest.TestCase):
         self.apply(plan)
         self.assertEqual(load_config(self.h.root / "config.json")["tracker_admission"], admission)
 
+    def test_workbook_only_admission_update_preserves_bindings_and_requires_pilots(self):
+        from job_search_ops import local_excel
+        from test_local_excel import NODE, MODULES, RUNTIME
+        from test_setup import NOW
+
+        if not RUNTIME:
+            self.skipTest("The artifact runtime is needed for an actual local tracker binding")
+        root = self.h.base / "external-runner"
+        self.h.settings.update(instance_root=str(root), tracker={"provider": "local_xlsx", "path": str(root / "tracker.xlsx")},
+                               discovery={"email": True, "portals": False})
+        self.h.profile["private"]["state_root"] = str(root / "state")
+        self.h.save_sources()
+        cfg = load_config(self.h.config_path)
+        setup.init_instance(cfg)
+        workbook = "local:" + cfg["installation_id"]
+        setup.prepare_resource(cfg, "tracker", "tracker", cfg["tracker"])
+        verified_file = local_excel.initialize(cfg, NODE, MODULES)
+        binding = setup.record_local_tracker(cfg, verified_file)
+        file_hash = verified_file["file_sha256"]
+        self.current = load_config(root / "config.json")
+        self.h.config = self.current
+        change = lambda c: c.update(tracker_admission={"required_years_below": 3, "excluded_levels": ["senior"],
+                                                        "allow_unstated_years": True})
+        candidate = self.candidate(change, lambda p: p["role_policy"].update(version="core-v2"))
+        plan = preferences.preference_plan(self.current, candidate)
+        self.assertTrue(plan["workbook_only_policy_update"])
+        self.assertEqual(plan["schedule_actions"], [])
+        self.assertEqual(set(plan["pilot_required"]), {"main", "blind"})
+        preferences.apply_preferences(root / "config.json", plan, plan["expected_digest"])
+        current = load_config(root / "config.json")
+        self.assertEqual(setup.load_instance(current)["resources"], {"tracker:tracker": binding})
+        with self.assertRaisesRegex(ConfigError, "replacement pilot pending"):
+            setup.run_check(current, "main")
+        for workflow in plan["pilot_required"]:
+            self.assertEqual(setup.run_check(current, workflow, pilot_update_id=plan["update_id"])["mode"], "manual_pilot")
+            evidence = {"preferences_update_id": plan["update_id"], "workflow": workflow, "status": "complete_with_exceptions",
+                        "unsynced_count": 0, "accepted_manifest_sha256": "b" * 64, "workbook_id": workbook,
+                        "delivery": "chat_verified", "tracker_file_sha256": file_hash}
+            receipt = self.h.receipt("first_live_pass", resource=f"external-{workflow}",
+                                     identity="alex@example.invalid", evidence=evidence)
+            setup.record_first_pass(current, workflow, receipt, self.h.verified, now=NOW)
+            self.assertEqual(setup.run_check(current, workflow)["mode"], "ordinary")
+        manifest = setup.load_instance(current)
+        self.assertEqual(manifest["first_passes"], {})
+        self.assertEqual(manifest["prompts"], {})
+        self.current = current
+        with self.assertRaisesRegex(ConfigError, "complete verified tracker and selected chat bindings"):
+            preferences.preference_plan(current, self.candidate(lambda c: c["discovery"].update(linkedin=True)))
+
     def test_interrupted_multifile_update_resumes_without_losing_history(self):
         plan = preferences.preference_plan(self.current, self.candidate(lambda c: c["tracking"].update(gmail=False),
                                                                       lambda p: p["role_policy"].update(families=["frontend"], version="core-v2")))
