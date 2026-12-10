@@ -58,7 +58,9 @@ def parser():
     for name, description in (("local-init", "Create and verify the selected private Excel tracker"),
                               ("local-sync", "Merge queued discoveries into the selected private Excel tracker"),
                               ("local-update", "Apply an evidence-backed tracking update to the selected private Excel tracker")):
-        p = command(name, description, ("config", "node", "node-modules"))
+        p = command(name, description, ("config",))
+        p.add_argument("--node", default=None, help="Optional Node binary for legacy artifact-tool engine; omit to use built-in pure-Python OOXML writer")
+        p.add_argument("--node-modules", default=None, help="Optional node_modules containing @oai/artifact-tool")
         if name == "local-update": p.add_argument("--plan", required=True)
     command("resource-intent", "Reserve a resource effect before invoking a native tool", ("config", "kind", "key", "request"))
     command("resource-uncertain", "Record an unknown creation outcome", ("config", "kind", "key"))
@@ -78,6 +80,92 @@ def parser():
     command("brief-cancel", "Release an unattempted brief without acknowledging receipts", ("root", "brief"))
     command("brief-sending", "Record an intended delivery before sending", ("root", "brief", "delivery"))
     command("brief-delivered", "Commit exact successful delivery evidence", ("root", "brief", "evidence"))
+    # Optimization & pluggable-producer helpers
+    command("prefilter", "Deterministic zero-token pre-filter before LLM job screening", ("config", "input"))
+    p = command("seen-cache-check", "Split candidates into already-seen cache hits vs needs processing", ("root", "input"))
+    p.add_argument("--policy-version")
+    p = command("seen-cache-update", "Record screening or exclusion outcomes in state/seen-postings-cache.json", ("root", "input"))
+    p.add_argument("--policy-version")
+    p.add_argument("--ttl-days", type=int, default=14)
+    command("seen-cache-seed-workbook", "Seed state/seen-postings-cache.json from bound local Job Tracker.xlsx", ("config",))
+    command("seen-cache-remove", "Remove specific keys from state/seen-postings-cache.json (comma-separated)", ("root", "keys"))
+    command("applied-cache-check", "Check candidates locally against state/applied-history.json", ("root", "input"))
+    p = command("applied-cache-update", "Update state/applied-history.json with verified applied records", ("root", "input"))
+    p.add_argument("--gmail-sync-at")
+    p.add_argument("--mailbox-wide-sync-at")
+    p.add_argument("--targeted-check-at")
+    command("applied-cache-sync-workbook", "Sync applied rows from Job Tracker.xlsx into state/applied-history.json", ("config",))
+    command("applied-cache-sync-ledger", "Safely ingest ONLY confirmed-submitted records from an application ledger JSON", ("root", "ledger"))
+    p = command("export-candidates", "Export a versioned read-only candidate snapshot from Job Tracker.xlsx", ("config",))
+    p.add_argument("--out-path")
+    p.add_argument("--as-of")
+    p.add_argument("--blocklist")
+    command("packet-precheck", "Read-only validate a staged packet against schema and approved-policies.json", ("root", "packet"))
+    p = command("render-brief", "Render prioritized chat, plain-text, and HTML briefs with identical URLs", ("config", "run-date", "input", "out-dir"))
+    p.add_argument("--operational-note")
+    p.add_argument("--include-backlog", action="store_true")
+    p.add_argument("--blocklist")
+    p.add_argument("--no-filter-applied", action="store_true")
+    command("verify-brief", "Verify chat/plain/HTML parity, snapshot hash, and recipient before sending", ("config", "out-dir", "verified-rows"))
+    command("metrics-log", "Append one run health record to evidence/metrics.jsonl", ("root", "entry"))
+    p = command("ats-diff", "Concurrently fetch public ATS JSON boards and emit only new pre-filtered postings", ("config", "sources"))
+    p.add_argument("--no-snapshot-update", action="store_true")
+    p.add_argument("--no-prefilter", action="store_true")
+    p.add_argument("--max-workers", type=int, default=10)
+    p.add_argument("--snapshot-file", default="board-snapshots.json")
+    p.add_argument("--health-file", default="board-health.json")
+    p.add_argument("--max-pages", type=int)
+    p = command("cooloff-list", "List active and expired company cooloffs", ("root",))
+    p.add_argument("--as-of")
+    p = command("cooloff-set", "Add or update company cooloff(s) from --input JSON or --company/--rejected-date", ("root",))
+    p.add_argument("--input")
+    p.add_argument("--company")
+    p.add_argument("--rejected-date")
+    p.add_argument("--months", type=int, default=6)
+    p.add_argument("--stage", default="")
+    p.add_argument("--role", default="")
+    p.add_argument("--evidence-ref", default="")
+    p.add_argument("--notes", default="")
+    p.add_argument("--aliases", default="")
+    command("cooloff-remove", "Remove a company from state/company-cooloffs.json", ("root", "company"))
+    p = command("cooloff-toggle", "Enable or disable company cooloff filtering", ("root", "enabled"))
+    p.add_argument("--default-months", type=int)
+    p = command("cooloff-check", "Filter candidates against active company cooloffs", ("root", "input"))
+    p.add_argument("--as-of")
+    p = command("cooloff-newly-expired", "List unannounced cooloffs that have reached cooloff_until", ("root",))
+    p.add_argument("--as-of")
+    p = command("cooloff-ack-expired", "Mark newly expired cooloffs as announced after verified brief delivery", ("root",))
+    p.add_argument("--companies")
+    p.add_argument("--as-of")
+    p = command("ats-repair-candidates", "List broken ATS endpoints eligible for bounded sub-agent repair", ("root",))
+    p.add_argument("--health-file", default="board-health.json")
+    p.add_argument("--max-per-run", type=int, default=3)
+    p.add_argument("--max-attempts", type=int, default=2)
+    p.add_argument("--cooldown-days", type=int, default=7)
+    p.add_argument("--as-of")
+    p = command("ats-repair-apply", "Live-verify and atomically apply a repaired ATS endpoint", ("root", "sources", "company", "provider", "api-url"))
+    p.add_argument("--board-url", default="")
+    p.add_argument("--board-token", default="")
+    p.add_argument("--job-url-prefix", default="")
+    p.add_argument("--health-file", default="board-health.json")
+    p.add_argument("--skip-live-verify", action="store_true")
+    p.add_argument("--notes", default="")
+    p = command("ats-repair-record", "Record a non-fix ATS repair outcome (failed, verified_empty_ok, waf_blocked, moved_to_custom_portal, quarantine)", ("root", "company", "outcome"))
+    p.add_argument("--sources")
+    p.add_argument("--fallback-csv")
+    p.add_argument("--health-file", default="board-health.json")
+    p.add_argument("--max-attempts", type=int, default=2)
+    p.add_argument("--cooldown-days", type=int, default=7)
+    p.add_argument("--notes", default="")
+    p.add_argument("--as-of")
+    p = command("init-data-dir", "Scaffold a private data directory (new repo, existing repo subdir, or local private/)", ())
+    p.add_argument("--dest", required=True, help="Target data directory path")
+    p.add_argument("--git-init", action="store_true", help="Initialize a new Git repo if not already inside one")
+    p.add_argument("--git-root", help="Optional enclosing Git repo root (e.g. ~/Developer/agent-data)")
+    p.add_argument("--ignore", action="append", default=[], help="Extra .gitignore entries to ensure")
+    p = command("rebind-root", "Rewrite installation paths and recompute integrity digests after moving data", ())
+    p.add_argument("--instance", required=True, help="New instance_root directory path")
+    p.add_argument("--map", dest="path_maps", action="append", required=True, help="Path rewrite rule old_prefix=new_prefix (repeatable)")
     return root
 
 
@@ -157,6 +245,41 @@ def run_command(args):
         elif name == "resource-uncertain": result = setup.mark_resource_uncertain(config, args.kind, args.key)
         elif name == "resource-record": result = setup.record_resource(config, args.kind, args.key, one_observation(args), verify)
         elif name == "first-pass-record": result = setup.record_first_pass(config, args.workflow, one_observation(args), verify)
+        elif name == "prefilter":
+            from . import prefilter
+            result = prefilter.prefilter_candidates(config, args.input)
+        elif name == "seen-cache-seed-workbook":
+            from . import seen_cache
+            result = seen_cache.seed_from_workbook(config)
+        elif name == "applied-cache-sync-workbook":
+            from . import applied_cache
+            result = applied_cache.sync_applied_from_workbook(config)
+        elif name == "export-candidates":
+            from . import report_helpers
+            result = report_helpers.export_candidate_snapshot(config, args.out_path, as_of=args.as_of, blocklist_path=args.blocklist)
+        elif name == "render-brief":
+            from . import report_helpers
+            result = report_helpers.render_brief(
+                config,
+                args.run_date,
+                args.input,
+                args.out_dir,
+                operational_note=args.operational_note,
+                include_unapplied_backlog=args.include_backlog,
+                blocklist_path=args.blocklist,
+                filter_applied=not args.no_filter_applied,
+            )
+        elif name == "verify-brief":
+            from . import report_helpers
+            result = report_helpers.verify_brief(config, args.out_dir, args.verified_rows)
+        elif name == "ats-diff":
+            from . import ats_fetcher
+            result = ats_fetcher.run_ats_diff(config, args.sources, max_workers=args.max_workers,
+                                              update_snapshot=not args.no_snapshot_update,
+                                              run_prefilter=not args.no_prefilter,
+                                              snapshot_file=args.snapshot_file,
+                                              health_file=args.health_file,
+                                              max_pages=args.max_pages)
         else: raise ConfigError("command: unsupported setup operation")
         return result, 0
     if name == "discovery-export-merge-status":
@@ -207,6 +330,100 @@ def run_command(args):
     elif name == "brief-cancel": result = queue.cancel_brief(args.root, args.brief)
     elif name == "brief-sending": result = queue.mark_brief_sending(args.root, args.brief, read_json(args.delivery))
     elif name == "brief-delivered": result = queue.confirm_brief_delivery(args.root, args.brief, read_json(args.evidence))
+    elif name == "seen-cache-check":
+        from . import seen_cache
+        result = seen_cache.check_seen(args.root, args.input, policy_version=args.policy_version)
+    elif name == "seen-cache-update":
+        from . import seen_cache
+        result = seen_cache.update_seen(args.root, args.input, policy_version=args.policy_version, default_ttl_days=args.ttl_days)
+    elif name == "seen-cache-remove":
+        from . import seen_cache
+        keys = [k.strip() for k in args.keys.split(",") if k.strip()]
+        result = seen_cache.remove_seen(args.root, keys)
+    elif name == "applied-cache-check":
+        from . import applied_cache
+        result = applied_cache.check_applied(args.root, args.input)
+    elif name == "applied-cache-update":
+        from . import applied_cache
+        result = applied_cache.update_applied(
+            args.root, args.input,
+            gmail_sync_at=args.gmail_sync_at,
+            mailbox_wide_sync_at=args.mailbox_wide_sync_at,
+            targeted_check_at=args.targeted_check_at,
+        )
+    elif name == "applied-cache-sync-ledger":
+        from . import applied_cache
+        result = applied_cache.sync_applied_from_ledger(args.root, args.ledger)
+    elif name == "packet-precheck":
+        from . import report_helpers
+        result = report_helpers.packet_precheck(args.root, args.packet)
+    elif name == "metrics-log":
+        from . import report_helpers
+        result = report_helpers.log_metrics(args.root, args.entry)
+    elif name == "cooloff-list":
+        from . import cooloff
+        result = cooloff.list_cooloffs(args.root, as_of=args.as_of)
+    elif name == "cooloff-set":
+        from . import cooloff
+        if args.input:
+            result = cooloff.set_cooloffs(args.root, args.input)
+        else:
+            aliases = [a.strip() for a in args.aliases.split(",") if a.strip()]
+            result = cooloff.set_cooloffs(args.root, [{
+                "company": args.company, "rejected_date": args.rejected_date,
+                "cooloff_months": args.months, "stage": args.stage, "role": args.role,
+                "evidence_ref": args.evidence_ref, "notes": args.notes, "aliases": aliases,
+            }])
+    elif name == "cooloff-remove":
+        from . import cooloff
+        result = cooloff.remove_cooloff(args.root, args.company)
+    elif name == "cooloff-toggle":
+        from . import cooloff
+        flag = str(args.enabled).strip().lower() in {"1", "true", "yes", "on"}
+        result = cooloff.toggle_cooloff(args.root, flag, default_months=args.default_months)
+    elif name == "cooloff-check":
+        from . import cooloff
+        result = cooloff.check_cooloffs(args.root, args.input, as_of=args.as_of)
+    elif name == "cooloff-newly-expired":
+        from . import cooloff
+        result = cooloff.newly_expired_cooloffs(args.root, as_of=args.as_of)
+    elif name == "cooloff-ack-expired":
+        from . import cooloff
+        comps = [c.strip() for c in args.companies.split(",") if c.strip()] if args.companies else None
+        result = cooloff.ack_expired_cooloffs(args.root, companies=comps, as_of=args.as_of)
+    elif name == "ats-repair-candidates":
+        from . import ats_repair
+        result = ats_repair.list_repair_candidates(
+            args.root, health_file=args.health_file, max_per_run=args.max_per_run,
+            max_attempts=args.max_attempts, cooldown_days=args.cooldown_days, as_of=args.as_of,
+        )
+    elif name == "ats-repair-apply":
+        from . import ats_repair
+        result = ats_repair.apply_repair(
+            args.root, args.sources, args.company, args.provider, args.api_url,
+            board_url=args.board_url, board_token=args.board_token, job_url_prefix=args.job_url_prefix,
+            health_file=args.health_file, verify_live=not args.skip_live_verify, notes=args.notes,
+        )
+    elif name == "ats-repair-record":
+        from . import ats_repair
+        result = ats_repair.record_repair_outcome(
+            args.root, args.company, args.outcome, sources_path=args.sources,
+            fallback_csv_path=args.fallback_csv, health_file=args.health_file,
+            max_attempts=args.max_attempts, cooldown_days=args.cooldown_days,
+            notes=args.notes, as_of=args.as_of,
+        )
+    elif name == "init-data-dir":
+        from . import data_repo
+        result = data_repo.init_data_dir(args.dest, git_init=args.git_init, git_root=args.git_root, extra_ignores=args.ignore)
+    elif name == "rebind-root":
+        from . import data_repo
+        pairs = []
+        for item in args.path_maps:
+            if "=" not in item:
+                raise ConfigError("map: expected old_prefix=new_prefix")
+            old, new = item.split("=", 1)
+            pairs.append((old, new))
+        result = data_repo.rebind_root(args.instance, pairs)
     else: raise ConfigError("command: unsupported operation")
     return result, 0
 

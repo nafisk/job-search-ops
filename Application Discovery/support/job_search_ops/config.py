@@ -128,12 +128,13 @@ def execution_plan(config):
     tracking = {"gmail": modules["main"]} if legacy else config["tracking"]
     tracker = {"provider": "google_sheets", "path": None} if legacy else config["tracker"]
     sources = [name for name, enabled in (("email", discovery["email"]), ("portal", discovery["portals"]),
-                                         ("blind", modules["blind"]), ("linkedin", discovery.get("linkedin", False))) if enabled]
+                                         ("blind", modules["blind"]), ("linkedin", discovery.get("linkedin", False)),
+                                         ("careers_dataset", discovery.get("careers_dataset", False))) if enabled]
     coordinated = discovery.get("coordinated", False)
     daily_sources = [source for source in sources if source != ("portal" if coordinated else "blind")]
     referral_lookup = coordinated and bool(sources) and config["sources"]["referral_companies_path"] is not None
     tracked = [name for name, enabled in (("gmail", tracking["gmail"]), ("calendar", modules["calendar"]), ("messages", modules["messages"])) if enabled]
-    chats = ["central"] + ["portals" if x == "portal" else x for x in sources if x != "linkedin"]
+    chats = ["central"] + ["portals" if x == "portal" else x for x in sources if x not in {"linkedin", "careers_dataset"}]
     schedules = [name for name, entry in config["schedules"].items() if entry["enabled"]]
     source_files = [name for name, enabled in (("referral_companies_path", discovery["portals"] or referral_lookup), ("rated_companies_path", modules["blind"])) if enabled]
     browser = config.get("_profile", {}).get("integrations", {}).get("browser", {})
@@ -192,8 +193,11 @@ def load_config(path):
             "installation_id", "expected lowercase identifier")
     root = local_path(value["instance_root"], source.parent, "instance_root", absolute=True)
     require(root.name != "state", "instance_root", "state is reserved for the managed child; choose another installation folder name")
-    require(not filesystem_contains(REPO_ROOT, root) and not filesystem_contains(root, REPO_ROOT),
-            "instance_root", "must be separate from the repository")
+    require(not filesystem_contains(root, REPO_ROOT), "instance_root", "must not contain the repository")
+    if filesystem_contains(REPO_ROOT, root):
+        private = no_symlink(REPO_ROOT / "private")
+        require(filesystem_contains(private, root) and root != private,
+                "instance_root", "must be outside the repository or in a subdirectory of its gitignored private/ folder")
     require(root != root.parent and len(root.parts) >= 4, "instance_root", "choose a dedicated private subdirectory")
     profile_path = local_path(value["profile_path"], source.parent, "profile_path")
     validator = toolkit_profile_module()
@@ -218,7 +222,7 @@ def load_config(path):
         require(value["modules"]["main"], "modules.main", "the central coordinator is required")
         for name, fields in (("discovery", "email portals"), ("tracking", "gmail")):
             if name == "discovery" and isinstance(value[name], dict):
-                for field in ("coordinated", "linkedin"):
+                for field in ("coordinated", "linkedin", "careers_dataset"):
                     if field in value[name]:
                         fields += " " + field
             keys(value[name], fields, name)
@@ -227,8 +231,8 @@ def load_config(path):
         require(value["tracker"]["provider"] in ("google_sheets", "local_xlsx"), "tracker.provider", "unsupported tracker")
         if value["tracker"]["provider"] == "local_xlsx":
             target = local_path(value["tracker"]["path"], source.parent, "tracker.path", absolute=True)
-            require(target.suffix.lower() == ".xlsx" and not filesystem_contains(REPO_ROOT, target),
-                    "tracker.path", "choose an .xlsx file outside the repository")
+            require(target.suffix.lower() == ".xlsx", "tracker.path", "choose an .xlsx file")
+            check_private_input(target, "tracker.path")
             if target.is_relative_to(root):
                 require(target.relative_to(root).parts[0].casefold() not in {"state", "staging", "prompts", "evidence", "integrations"},
                         "tracker.path", "use a dedicated workbook path outside managed state")

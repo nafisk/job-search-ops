@@ -1,19 +1,19 @@
 # Local Excel tracker
 
-> **Required when selected:** Python 3.10+, a private `.xlsx` path and Node and `@oai/artifact-tool`. See [runtime setup](tools.md#checks-and-maintenance).
+> **Required when selected:** Python 3.10+ and a private `.xlsx` path. No Node or third-party Excel packages are required (the built-in pure-Python OOXML writer handles cell edits, native hyperlinks, hidden columns, and summary recalculation directly).
 > **Computer use:** None for workbook writes. Keep the file closed in other apps during a write.
 
-Set `tracker.provider` to `local_xlsx` and choose a stable, absolute workbook path during [onboarding](../ONBOARDING.md). All selected sources share that workbook. Choose an existing owner-only folder outside the repo if you want to open the workbook directly from Documents. Keep settings and run history in the private installation. Pass verified absolute paths for Node and `node_modules` to the local writer.
+Set `tracker.provider` to `local_xlsx` and choose a stable, absolute workbook path during [onboarding](../ONBOARDING.md) — either inside your private data repository (`<DATA_ROOT>/tracker/Job Tracker.xlsx`) or inside the gitignored `private/` folder. All selected sources share that workbook. Keep settings and run history in the `0700` installation directory.
 
-The artifact runtime lacks native links, column hiding and `HYPERLINK` calculation. After export, the bridge adds Jobs link relationships, hides Job Key and corrects numeric date caches for exact constant-text formulas. It preserves formulas, other cells and ZIP parts. Reopen with artifact-tool without exporting again, then inspect the file independently. See the Excel [hyperlink](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.hyperlink) and [column visibility](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.column) fields.
+The built-in pure-Python OOXML writer applies planned edits directly to worksheet XML, restores native `Jobs` hyperlink relationships, keeps the `Job Key` column hidden, recalculates the `Daily Summary` formula cache, and independently reopens and verifies every saved byte. (An optional `--node` / `--node-modules` flag remains available only for legacy `@oai/artifact-tool` compatibility.)
 
 ## Create and use the workbook
 
-Run these commands from `Application Discovery/support`, substituting the verified runtime paths. Keep runtime paths in the private installation, never in the shared repository.
+Run these commands from `Application Discovery/support`:
 
 ```sh
-python3 -m job_search_ops local-init --config /absolute/private/config.json --node /absolute/runtime/node --node-modules /absolute/runtime/node_modules
-python3 -m job_search_ops local-sync --config /absolute/private/config.json --node /absolute/runtime/node --node-modules /absolute/runtime/node_modules
+python3 -m job_search_ops local-init --config /absolute/private/config.json
+python3 -m job_search_ops local-sync --config /absolute/private/config.json
 ```
 
 `local-init` creates the tracker from the supplied blank template and records its actual saved-file readback. It refuses to replace an existing unrecognized file. This first version supports this template and its ordinary cell edits; importing arbitrary workbooks, macros, external workbook links, embedded objects, charts, pivots and protected sheets requires a separate migration.
@@ -41,7 +41,7 @@ Tracking-only configurations can update existing rows or record an actual applic
 ```
 
 ```sh
-python3 -m job_search_ops local-update --config /absolute/private/config.json --plan /absolute/private/tracking-plan.json --node /absolute/runtime/node --node-modules /absolute/runtime/node_modules
+python3 -m job_search_ops local-update --config /absolute/private/config.json --plan /absolute/private/tracking-plan.json
 ```
 
 Only Application Status, Notes and Referral Contact are accepted. Every change needs the expected old value and an evidence reference. A changed file or old value stops the update; review fresh evidence before making a new plan. The file adapter does not infer status or contact anyone. Committed tracking receipts join the shared receipt checkpoint automatically. The [report](report.md) freezes them alongside discovery receipts, including recovery of older committed local tracking journals. Delivery acknowledges only that frozen set.

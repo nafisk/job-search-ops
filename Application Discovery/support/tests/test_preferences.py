@@ -309,8 +309,30 @@ class PreferencesTests(unittest.TestCase):
         self.assertEqual(manifest["first_passes"], {})
         self.assertEqual(manifest["prompts"], {})
         self.current = current
+        linkedin_plan = preferences.preference_plan(current, self.candidate(lambda c: c["discovery"].update(linkedin=True)))
+        self.assertTrue(linkedin_plan["workbook_only_policy_update"])
+        self.assertEqual(linkedin_plan["pilot_required"], ["main"])
+        self.assertIn("linkedin", linkedin_plan["new_policies"]["sources"])
+        preferences.apply_preferences(root / "config.json", linkedin_plan, linkedin_plan["expected_digest"])
+        current = load_config(root / "config.json")
+        self.assertIn("linkedin", setup.execution_plan(current)["discovery"])
+        self.assertEqual(setup.run_check(current, "blind")["mode"], "ordinary")
+        with self.assertRaisesRegex(ConfigError, "replacement pilot pending"):
+            setup.run_check(current, "main")
+        linkedin_evidence = {"preferences_update_id": linkedin_plan["update_id"], "workflow": "main", "status": "complete",
+                             "unsynced_count": 0, "accepted_manifest_sha256": "c" * 64, "workbook_id": workbook,
+                             "delivery": "chat_verified", "tracker_file_sha256": file_hash}
+        linkedin_receipt = self.h.receipt("first_live_pass", resource="external-main-linkedin",
+                                          identity="alex@example.invalid", evidence=linkedin_evidence)
+        setup.record_first_pass(current, "main", linkedin_receipt, self.h.verified, now=NOW)
+        self.assertEqual(setup.run_check(current, "main")["mode"], "ordinary")
+        self.current = current
+        careers_plan = preferences.preference_plan(current, self.candidate(lambda c: c["discovery"].update(careers_dataset=True)))
+        self.assertTrue(careers_plan["workbook_only_policy_update"])
+        self.assertEqual(careers_plan["pilot_required"], ["main"])
+        self.assertIn("careers_dataset", careers_plan["new_policies"]["sources"])
         with self.assertRaisesRegex(ConfigError, "complete verified tracker and selected chat bindings"):
-            preferences.preference_plan(current, self.candidate(lambda c: c["discovery"].update(linkedin=True)))
+            preferences.preference_plan(current, self.candidate(lambda c: c["discovery"].update(portals=True)))
 
     def test_interrupted_multifile_update_resumes_without_losing_history(self):
         plan = preferences.preference_plan(self.current, self.candidate(lambda c: c["tracking"].update(gmail=False),

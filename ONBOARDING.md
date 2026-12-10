@@ -33,17 +33,35 @@ Save my private setup summary with any blockers and the exact next request.
 | Public search and page reads | Job research. |
 | Browser controls | Live LinkedIn work and interactive career sites. Sign in yourself. The agent verifies the selected session and preserves existing tabs and edits. |
 | Google Drive and Sheets connector | A Google tracker or Sheets discovery export. Verify the account, workbook and permitted operations. |
-| [Excel runtime](<Application Discovery/docs/local-excel.md>) | Local Excel writes require Node and `@oai/artifact-tool`. |
+| [Excel runtime](<Application Discovery/docs/local-excel.md>) | Built-in pure-Python OOXML writer (no Node or third-party Excel packages required). |
 | Gmail or Calendar connectors | Gmail for selected discovery, tracking or report email. Calendar for selected interview tracking. |
 | [Mac Messages MCP](https://github.com/carterlasalle/mac_messages_mcp) | Selected Messages tracking. Follow the [Messages setup guide](<Application Discovery/docs/messages.md>). |
 
 Use the selected guide's access checks and report any missing access that affects the requested work. See [Application Discovery tools](<Application Discovery/docs/tools.md>).
 
+## Choose where your private data lives (3 paths)
+
+Keep the public `job-search-ops` engine repo clean so you can always `git pull` upstream updates without merge conflicts or leaking personal data. Choose one of three data-storage options:
+
+1. **Create a new private data repo (recommended for backup & multi-machine sync):**
+   ```sh
+   python3 -m job_search_ops init-data-dir --dest ~/Developer/agent-data/job-search-data --git-root ~/Developer/agent-data --git-init
+   ```
+2. **Use an existing private data repo:**
+   ```sh
+   python3 -m job_search_ops init-data-dir --dest /path/to/your-private-repo/job-search-data
+   ```
+3. **Keep everything locally inside this repo (simplest for single-machine setup):**
+   ```sh
+   python3 -m job_search_ops init-data-dir --dest ./private/job-search-data
+   ```
+   (`private/` is gitignored automatically.)
+
+All three paths create the exact same structure (`inputs/`, `tracker/`, `instance/`, `applications/`, `outreach/`) with `0700` permissions on `instance/` and `tracker/`. If you ever move or clone your private data repo onto another machine, run `python3 -m job_search_ops rebind-root --instance <new-instance-dir> --map <old-prefix>=<new-prefix>` to update paths and integrity digests cleanly in one command.
+
 ## Reuse an existing setup
 
-Provide the private configuration or ledger path. Read its choices and verification records before asking for missing information. Preserve active settings, trackers and history.
-
-Keep personal inputs in the Git-ignored `private/` folder or a separate private location. Keep the runtime installation and its state outside the checkout. Use owner-only permissions and one authoritative configuration per workflow.
+Provide the private configuration or ledger path. Read its choices and verification records before asking for missing information. Preserve active settings, trackers and history. Use owner-only permissions on `instance/` and `tracker/` and keep one authoritative configuration per workflow.
 
 ## Your setup summary
 

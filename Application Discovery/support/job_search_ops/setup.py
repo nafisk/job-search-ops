@@ -167,7 +167,7 @@ def _approved_policies(config, workbook_id=None):
     sources = {}
     plan = execution_plan(config)
     selected = plan["discovery"]
-    for source in ("email", "portal", "linkedin"):
+    for source in ("email", "portal", "linkedin", "careers_dataset"):
         if source in selected:
             sources[source] = copy.deepcopy(main)
     if "blind" in selected:

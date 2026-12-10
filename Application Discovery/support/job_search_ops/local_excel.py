@@ -1,8 +1,9 @@
-"""One local XLSX tracker, edited by the bundled artifact-tool only.
+"""One local XLSX tracker, authored cleanly with pure-Python stdlib OOXML.
 
-OOXML verifies the actual saved file. A narrowly scoped post-export fallback
-restores native hyperlinks and the hidden key column, unsupported by the bundled
-artifact API. Ordinary cells/formulas are authored only by artifact-tool.
+OOXML verifies the actual saved file on every write. Supports an optional
+legacy Node/@oai/artifact-tool backend when explicit paths are passed, while
+defaulting to the zero-dependency built-in OOXML writer so local Excel works
+identically across every agent/provider and OS without external runtimes.
 """
 from __future__ import annotations
 
@@ -425,10 +426,226 @@ def _patch_native_features(destination, source, changes):
     os.replace(temporary, destination)
 
 
-def _artifact(source, destination, changes, node, node_modules, *, initialize=False):
+def _set_ooxml_cell(cell_el, value, ns_uri):
+    """Set a single OOXML <c> element in place while preserving its style `s`."""
+    for child in list(cell_el):
+        cell_el.remove(child)
+    cell_el.attrib.pop("t", None)
+    if not value:
+        return
+    m = "{" + ns_uri + "}"
+    if "formulaValue" in value:
+        formula = str(value["formulaValue"])
+        if formula.startswith("=HYPERLINK("):
+            cell_el.set("t", "inlineStr")
+            is_el = ET.SubElement(cell_el, m + "is")
+            t_el = ET.SubElement(is_el, m + "t")
+            t_el.text = "Open job"
+            return
+        expr = formula[1:] if formula.startswith("=") else formula
+        f_el = ET.SubElement(cell_el, m + "f")
+        f_el.text = expr
+        literal = re.fullmatch(r'"((?:[^"]|"")*)"', expr)
+        if literal:
+            cell_el.set("t", "str")
+            v_el = ET.SubElement(cell_el, m + "v")
+            v_el.text = literal[1].replace('""', '"')
+        return
+    if "stringValue" in value:
+        text = str(value["stringValue"])
+        # Preserve ISO-looking strings as constant string formulas so Excel never coerces them to dates.
+        if re.match(r"^\d{4}-\d{2}-\d{2}(?:T|$)", text):
+            cell_el.set("t", "str")
+            f_el = ET.SubElement(cell_el, m + "f")
+            f_el.text = '"' + text.replace('"', '""') + '"'
+            v_el = ET.SubElement(cell_el, m + "v")
+            v_el.text = text
+            return
+        cell_el.set("t", "inlineStr")
+        is_el = ET.SubElement(cell_el, m + "is")
+        t_el = ET.SubElement(is_el, m + "t")
+        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t_el.text = text
+        return
+    if "numberValue" in value:
+        v_el = ET.SubElement(cell_el, m + "v")
+        num = value["numberValue"]
+        v_el.text = str(int(num) if isinstance(num, float) and num.is_integer() else num)
+        return
+    if "boolValue" in value:
+        cell_el.set("t", "b")
+        v_el = ET.SubElement(cell_el, m + "v")
+        v_el.text = "1" if value["boolValue"] else "0"
+
+
+def _write_ooxml(source, destination, changes, *, initialize=False):
+    """Author planned cell updates directly in OOXML using only Python stdlib."""
+    effective_changes = list(changes)
+    if initialize:
+        effective_changes.append({
+            "tab": "How to Use",
+            "row": 10,
+            "column": 1,
+            "after": {"stringValue": "A job is saved only after the configured tracker is reopened/read back and its values and role-specific links are verified."},
+        })
+    by_tab = {}
+    for ch in effective_changes:
+        by_tab.setdefault(ch["tab"], []).append(ch)
+
+    ET.register_namespace("x", NS["m"])
+    ET.register_namespace("r", NS["r"])
+    m_uri = NS["m"]
+    m = "{" + m_uri + "}"
+
+    with zipfile.ZipFile(source) as archive:
+        entries = [(item, archive.read(item.filename)) for item in archive.infolist()]
+        book = ET.fromstring(archive.read("xl/workbook.xml"))
+        relations = _rels(archive, "xl/workbook.xml")
+        part_by_tab = {}
+        for tab in book.findall("m:sheets/m:sheet", NS):
+            rel = relations[tab.attrib["{" + NS["r"] + "}id"]]
+            part_by_tab[tab.attrib["name"]] = _part("xl/workbook.xml", rel["Target"])
+
+        # Identify the template's yyyy-mm-dd style index (for any rows appended past 1000)
+        styles_xml = ET.fromstring(archive.read("xl/styles.xml"))
+        num_fmts = {x.get("numFmtId"): x.get("formatCode") for x in styles_xml.findall("m:numFmts/m:numFmt", NS)}
+        date_style = None
+        for idx, xf in enumerate(styles_xml.find("m:cellXfs", NS) or []):
+            if num_fmts.get(xf.get("numFmtId", "0")) == "yyyy-mm-dd":
+                date_style = str(idx)
+                break
+
+        patches = {}
+        for tab_name, tab_changes in by_tab.items():
+            if tab_name not in part_by_tab:
+                raise q.ProtocolError(f"Unknown worksheet tab in plan: {tab_name}")
+            part = part_by_tab[tab_name]
+            root = ET.fromstring(archive.read(part))
+            sheet_data = root.find("m:sheetData", NS)
+            if sheet_data is None:
+                raise q.ProtocolError(f"Worksheet {tab_name} has no sheetData")
+
+            row_map = {}
+            for row_el in sheet_data.findall("m:row", NS):
+                row_map[int(row_el.attrib["r"])] = row_el
+            template_styles = {}
+            if 5 in row_map:
+                for c_el in row_map[5].findall("m:c", NS):
+                    _, col_idx = _coordinate(c_el.attrib["r"])
+                    if "s" in c_el.attrib:
+                        template_styles[col_idx] = c_el.attrib["s"]
+
+            max_row_written = 0
+            for ch in tab_changes:
+                row_num = int(ch["row"]) + 1
+                col_idx = int(ch["column"])
+                max_row_written = max(max_row_written, row_num)
+                ref = f"{sheets.colname(col_idx)}{row_num}"
+                row_el = row_map.get(row_num)
+                if row_el is None:
+                    row_el = ET.Element(m + "row", {"r": str(row_num)})
+                    inserted = False
+                    for pos, existing in enumerate(list(sheet_data)):
+                        if int(existing.attrib.get("r", "0")) > row_num:
+                            sheet_data.insert(pos, row_el)
+                            inserted = True
+                            break
+                    if not inserted:
+                        sheet_data.append(row_el)
+                    row_map[row_num] = row_el
+
+                cell_el = None
+                existing_cells = list(row_el.findall("m:c", NS))
+                for c_el in existing_cells:
+                    if c_el.attrib.get("r") == ref:
+                        cell_el = c_el
+                        break
+                if cell_el is None:
+                    cell_el = ET.Element(m + "c", {"r": ref})
+                    if col_idx in template_styles:
+                        cell_el.set("s", template_styles[col_idx])
+                    elif tab_name == "Jobs" and col_idx in {0, 1} and date_style is not None:
+                        cell_el.set("s", date_style)
+                    inserted = False
+                    for pos, existing in enumerate(existing_cells):
+                        _, ex_col = _coordinate(existing.attrib["r"])
+                        if ex_col > col_idx:
+                            row_el.insert(pos, cell_el)
+                            inserted = True
+                            break
+                    if not inserted:
+                        row_el.append(cell_el)
+                elif tab_name == "Jobs" and col_idx in {0, 1} and "s" not in cell_el.attrib and date_style is not None:
+                    cell_el.set("s", date_style)
+
+                _set_ooxml_cell(cell_el, ch["after"], m_uri)
+
+            # Ensure status list validation covers any newly appended Jobs rows beyond row 1000
+            if tab_name == "Jobs" and max_row_written > 1000:
+                for dv in root.findall("m:dataValidations/m:dataValidation", NS):
+                    if dv.get("type") == "list" and dv.findtext("m:formula1", "", NS).strip('"').split(",") == sheets.STATUSES:
+                        sqref = dv.get("sqref", "")
+                        if re.search(r"F\d+:F1000\b", sqref):
+                            dv.set("sqref", re.sub(r"(F\d+:F)1000\b", rf"\g<1>{max_row_written + 100}", sqref))
+
+            patches[part] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+    temporary = Path(destination).with_suffix(".ooxml.xlsx")
+    if temporary.exists():
+        temporary.unlink()
+    with zipfile.ZipFile(temporary, "w") as output:
+        for info, data in entries:
+            output.writestr(info, patches.pop(info.filename, data))
+        for name, data in patches.items():
+            output.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
+    os.replace(temporary, destination)
+
+    _patch_native_features(destination, source, effective_changes)
+
+    # Recompute Daily Summary cached formula <v> values from actual rows
+    snap = LocalSnapshot(destination, "local:summary-recalc")
+    jobs_rows = snap.rows("Jobs")
+    totals = (
+        [len(jobs_rows)]
+        + [sum(values["Application Status"] == status for _, values in jobs_rows) for status in ("New", "Saved", "Asked for referral", "Applied", "Interviewing")]
+        + [len(snap.rows("Rated Companies")), len(snap.rows("Job Sources"))]
+    )
+    summary_col = snap.summary["headers"]["Value"]
+    summary_part = part_by_tab["Daily Summary"]
+    with zipfile.ZipFile(destination) as archive:
+        entries2 = [(item, archive.read(item.filename)) for item in archive.infolist()]
+        s_root = ET.fromstring(archive.read(summary_part))
+        target_refs = {f"{sheets.colname(summary_col)}{row_0 + 1}": str(val) for row_0, val in enumerate(totals, 4)}
+        for c_el in s_root.findall("m:sheetData/m:row/m:c", NS):
+            ref = c_el.attrib.get("r")
+            if ref in target_refs:
+                c_el.set("t", "n")
+                v_el = c_el.find("m:v", NS)
+                if v_el is None:
+                    v_el = ET.SubElement(c_el, m + "v")
+                v_el.text = target_refs[ref]
+        updated_summary = ET.tostring(s_root, encoding="utf-8", xml_declaration=True)
+    with zipfile.ZipFile(temporary, "w") as output:
+        for info, data in entries2:
+            output.writestr(info, updated_summary if info.filename == summary_part else data)
+    os.replace(temporary, destination)
+
+    # Independent reopen & formula check
+    reopened = LocalSnapshot(destination, "local:ooxml-verify")
+    for ch in effective_changes:
+        if "formulaValue" in ch["after"] and not ch["after"]["formulaValue"].startswith("=HYPERLINK("):
+            actual = reopened.all_cells[ch["tab"]].get(f"{ch['row']}:{ch['column']}", {}).get("userEnteredValue", {}).get("formulaValue")
+            if actual != ch["after"]["formulaValue"]:
+                raise q.ProtocolError("Saved formula differs from plan")
+    return '{"provider":"local_xlsx","engine":"python_ooxml_stdlib","reopened":true}'
+
+
+def _artifact(source, destination, changes, node=None, node_modules=None, *, initialize=False):
+    if not node and not node_modules:
+        return _write_ooxml(source, destination, changes, initialize=initialize)
     node, modules = Path(node), Path(node_modules)
     if not node.is_absolute() or not node.is_file() or not modules.is_absolute() or not (modules / "@oai/artifact-tool").is_dir():
-        raise q.ProtocolError("Use absolute paths to Node and node_modules containing @oai/artifact-tool")
+        raise q.ProtocolError("Use absolute paths to Node and node_modules containing @oai/artifact-tool (or omit both to use the built-in pure-Python OOXML writer)")
     with tempfile.TemporaryDirectory(prefix="job-search-artifact-") as scratch:
         scratch = Path(scratch)
         shutil.copyfile(SUPPORT / "scripts/local_artifact.mjs", scratch / "local_artifact.mjs")
@@ -529,7 +746,7 @@ def _config(config):
     return root, path, "local:" + config["installation_id"]
 
 
-def initialize(config, node, node_modules):
+def initialize(config, node=None, node_modules=None):
     """Create once from the shipped template; recover only our own prior result."""
     root, path, workbook_id = _config(config)
     manifest = q.read(root / "installation.json")
@@ -555,7 +772,8 @@ def initialize(config, node, node_modules):
         snapshot.validate_layout()
         if any(snapshot.rows(tab) for tab in sheets.MANAGED):
             raise q.ProtocolError("Initial workbook is not blank")
-        evidence = {"provider": "local_xlsx", "installation_id": config["installation_id"], "intent_id": intent["intent_id"], "request_digest": intent["request_digest"], "resource_id": workbook_id, "workbook_id": workbook_id, "path": str(path), "file_sha256": snapshot.raw["file_sha256"], "checked_at": q.now(), "verification": "reopened_xlsx_ooxml", "engine": "@oai/artifact-tool"}
+        engine = "@oai/artifact-tool" if (node or node_modules) else "python_ooxml_stdlib"
+        evidence = {"provider": "local_xlsx", "installation_id": config["installation_id"], "intent_id": intent["intent_id"], "request_digest": intent["request_digest"], "resource_id": workbook_id, "workbook_id": workbook_id, "path": str(path), "file_sha256": snapshot.raw["file_sha256"], "checked_at": q.now(), "verification": "reopened_xlsx_ooxml", "engine": engine}
         # Persist recovery evidence before the atomic no-clobber publication.
         q.atomic(evidence_path, evidence)
         _sync_file(candidate)
@@ -578,7 +796,7 @@ def verify_binding(config, evidence):
     return True
 
 
-def merge(root, workbook_id, path, node, node_modules, owner="central"):
+def merge(root, workbook_id, path, node=None, node_modules=None, owner="central"):
     """Save pending packets, or recover a published journal without a second edit."""
     if owner != "central":
         raise q.ProtocolError("Only the central coordinator writes the local workbook")
@@ -684,7 +902,7 @@ def _tracking_receipt(record_path, record, snapshot):
     return receipt
 
 
-def update_tracking(root, workbook_id, path, plan, node, node_modules, owner="central"):
+def update_tracking(root, workbook_id, path, plan, node=None, node_modules=None, owner="central"):
     """Apply reviewed status/contact/note edits, preserving every other cell.
 
     Source evidence is supplied by the coordinator after its tracking review;

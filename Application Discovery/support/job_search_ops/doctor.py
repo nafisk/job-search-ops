@@ -93,7 +93,7 @@ def workflow_scope(config, workflow=None):
     elif workflow == "main" and not plan["coordinated"]:
         plan["source_files"] = [name for name in plan["source_files"] if name != "rated_companies_path"]
         plan["staging"] = [name for name in plan["staging"] if name != "staging/blind"]
-        plan["selectors"]["public_research"] = any(name in plan["discovery"] for name in ("email", "portal", "linkedin"))
+        plan["selectors"]["public_research"] = any(name in plan["discovery"] for name in ("email", "portal", "linkedin", "careers_dataset"))
     if workflow == "main":
         plan["selectors"]["scheduled"] = config["schedules"]["main"]["enabled"]
     return plan

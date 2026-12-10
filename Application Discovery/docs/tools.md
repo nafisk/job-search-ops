@@ -14,7 +14,7 @@ The central chat always coordinates the selected work. Other chats, browser acce
 
 | Selected feature | Needed capability and allowed scope |
 | --- | --- |
-| Local Excel tracker | Private `.xlsx` path, the shipped [local workbook backend](local-excel.md), and a compatible Node runtime with `@oai/artifact-tool`. Verify actual file reads/writes, identity, schema and readback. No Drive/Sheets connection or Google workbook is needed. |
+| Local Excel tracker | Private `.xlsx` path and the built-in pure-Python OOXML [local workbook backend](local-excel.md) (no Node or third-party Excel packages required). Verify actual file reads/writes, identity, schema and readback. No Drive/Sheets connection or Google workbook is needed. |
 | Google Sheets tracker | Native Google Drive/Sheets identity, import, metadata/CellData read and checked batch writes. Verify the account, selected workbook, seven-tab schema, links and manual-field preservation. |
 | [Discovery export](discovery-export.md) | Local Excel uses the same spreadsheet runtime as the Excel tracker. Google Sheets uses the connected account, native import, metadata and checked batch writes on the separate export workbook. |
 | Email alerts | Gmail identity, labels/search, full message/MIME reads and pagination. No mail mutations. |

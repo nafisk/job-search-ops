@@ -119,11 +119,22 @@ def _build_plan(old, new, manifest):
     changes = _changes(_snapshot(old), _snapshot(new))
     require(bool(changes), "preferences", "no changes selected")
     # A workbook-only installation already runs through an external coordinator.
-    # Limit updates here to the admission rule and its versions. A binding, source,
-    # schedule or account change still goes through reviewed setup.
-    local_fields = {"config.tracker_admission", "config.blind_policy.version", "profile.role_policy.version"}
+    # Limit updates here to tracker admission, external staged source selections
+    # (linkedin, careers_dataset — which add no new chat bindings) and policy
+    # versions. A binding, chat-backed source, schedule or account change still
+    # goes through reviewed setup.
+    local_fields = {
+        "config.tracker_admission",
+        "config.blind_policy.version",
+        "config.blind_policy.excluded_title_terms",
+        "config.discovery.linkedin",
+        "config.discovery.careers_dataset",
+        "config.tracking.gmail",
+        "profile.role_policy.version",
+    }
+    staged_fields = {"config.discovery.linkedin", "config.discovery.careers_dataset", "config.tracking.gmail"}
     workbook_only = (setup._workbook_only_binding(old, manifest)
-                     and any(item["field"].startswith("config.tracker_admission") for item in changes)
+                     and any(item["field"].startswith("config.tracker_admission") or item["field"] in staged_fields for item in changes)
                      and all(item["field"] in local_fields or item["field"].startswith("config.tracker_admission.")
                              for item in changes))
     missing = [key for key in setup._needed_bindings(new) if manifest["resources"].get(key, {}).get("status") != "verified"]

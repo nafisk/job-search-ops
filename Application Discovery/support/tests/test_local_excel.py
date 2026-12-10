@@ -1,4 +1,4 @@
-"""Local tracker contract; real artifact-tool smoke runs when its runtime exists."""
+"""Local tracker contract; runs with built-in pure-Python OOXML writer."""
 import copy
 import os
 from pathlib import Path
@@ -12,10 +12,9 @@ from job_search_ops import local_excel as local, queue, sheets, setup
 from job_search_ops.config import ConfigError
 from test_pipeline import packet, policies
 
-DEPENDENCIES = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies"
-NODE = Path(os.environ.get("JOB_SEARCH_TEST_NODE", DEPENDENCIES / "node/bin/node"))
-MODULES = Path(os.environ.get("JOB_SEARCH_TEST_NODE_MODULES", DEPENDENCIES / "node/node_modules"))
-RUNTIME = NODE.is_file() and (MODULES / "@oai/artifact-tool").is_dir()
+NODE = None
+MODULES = None
+RUNTIME = True
 WORKBOOK = "local:fictional-installation"
 
 
@@ -76,7 +75,6 @@ class LocalReadTests(unittest.TestCase):
             local._entered(literal, [])
 
 
-@unittest.skipUnless(RUNTIME, "The artifact-tool runtime is unavailable. Local XLSX integration remains unverified")
 class LocalArtifactTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

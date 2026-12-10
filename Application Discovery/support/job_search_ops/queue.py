@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 
-DISCOVERY_SOURCES = frozenset({"email", "portal", "blind", "linkedin"})
+DISCOVERY_SOURCES = frozenset({"email", "portal", "blind", "linkedin", "careers_dataset"})
 
 
 class ProtocolError(ValueError):
