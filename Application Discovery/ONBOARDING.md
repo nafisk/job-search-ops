@@ -37,9 +37,18 @@ Set `discovery.coordinated` to `true` for a shared Gmail and Blind search profil
 - [Referral setup](docs/referrals.md) covers employer labels and reusable portal searches.
 - [Blind setup](<Blind Company Research/ONBOARDING.md>) covers company selection, ratings and saved career URLs.
 
-## Connect only what you need
+## Connect only what you need (hard conditional requirements)
 
-Follow [agent setup](docs/agent-setup.md) to check the [selected tools](docs/tools.md) and show the planned resources. The [operating rules](docs/operations.md) cover setup permissions.
+Install or connect **only** the integrations required by the features you turn on — never require Gmail or LinkedIn if a user only runs local Excel + public ATS boards (`blind` / `careers_dataset`) with chat-only reports:
+
+| Selected Feature | Hard Requirement Before Setup Completes | Required Permissions / Action |
+|---|---|---|
+| **Local Excel (`tracker.provider: "local_xlsx"`)** | **None** (built-in pure-Python OOXML writer; no Node, npm, or third-party Excel packages). | Only needs Python 3.10+ and an owner-only (`0700`) folder. |
+| **Google Sheets (`tracker.provider: "google_sheets"`)** | Google Drive + Sheets connector verified on the host. | Read/write access to the bound tracker workbook. |
+| **Gmail alerts (`discovery.email: true`), Gmail receipt tracking (`tracking.gmail: true`), or self-email (`report.send_opt_in: true`)** | **REQUIRED:** A connected Gmail connector/MCP verified for the exact configured mailbox identity. Block scheduling until connected. | **Read + Search** (`gmail.readonly`) for alerts & receipt tracking; add **Send** (`gmail.send`) **only** when `report.send_opt_in: true`. Never grant delete/archive/modify scopes. |
+| **LinkedIn Jobs (`discovery.linkedin: true`)** | **REQUIRED:** An active signed-in LinkedIn session inside the agent host's internal browser (`preview_*` profile). Block LinkedIn scheduling until sign-in is verified. | Sign in once at `https://www.linkedin.com/login` inside the internal browser preview panel (on headless Linux hosts, open the preview directly inside T3 Code or via remote desktop — signing into standalone Firefox/Chrome will not share cookies with the internal browser). |
+
+Follow [agent setup](docs/agent-setup.md) to verify the [selected tools](docs/tools.md) and show the planned resources. The [operating rules](docs/operations.md) cover setup permissions.
 
 ## Give this to your agent
 

@@ -20,9 +20,14 @@ python3 -m job_search_ops setup-plan --config /absolute/private/draft-config.jso
 
 Show the selected tracker, sources, chats, schedules and permissions. Verify the capabilities in the plan. The selected setup request authorizes its documented resources and pilot.
 
-## 2. Check only the selected requirements
+## 2. Check only the selected requirements (hard gates)
 
-Use [tools](tools.md) to check the required identity and operations. For local Excel, verify the [Excel writer runtime](local-excel.md). Complete the separate alert delivery check when email discovery is selected.
+Use [tools](tools.md) to check the required identity and operations before running `init` or enabling schedules:
+
+- **Local Excel (`local_xlsx`):** Uses the built-in pure-Python OOXML writer ([local-excel.md](local-excel.md)) — zero external runtime installs required.
+- **Gmail (`discovery.email: true`, `tracking.gmail: true`, or `report.send_opt_in: true`):** **Hard gate.** Verify a connected Gmail connector/MCP matching `identity.account_identity` with Read + Search scope (plus Send scope ONLY if `report.send_opt_in: true`; never delete/modify). If missing, stop and ask the user to install/connect the Gmail connector before continuing — do NOT require Gmail if all three Gmail flags are `false`.
+- **LinkedIn (`discovery.linkedin: true`):** **Hard gate.** Open the internal browser (`preview_*`) and verify the user is signed into LinkedIn in that persistent browser profile before finishing setup or enabling LinkedIn schedules. If signed out (including on headless/remote Linux hosts), open `https://www.linkedin.com/login` in the preview panel so the user can sign in directly. Do NOT require LinkedIn login if `discovery.linkedin: false`.
+- Complete the separate alert delivery check when email discovery is selected.
 
 ```sh
 python3 -m job_search_ops init --config /absolute/private/draft-config.json
