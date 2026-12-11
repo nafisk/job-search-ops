@@ -77,6 +77,32 @@ class OptimizationToolkitTests(unittest.TestCase):
             "excluded_location": 1, "excluded_years": 1
         })
 
+    def test_seen_entries_import_and_empty_inputs(self):
+        path = self.h.base / "updates.json"
+        rows = [{"job_key": f"job:{i}", "decision": "excluded"} for i in range(27)]
+        path.write_text(json.dumps({"entries": rows}))
+        self.assertEqual(seen_cache.update_seen(self.h.root, path)["updated"], 27)
+        self.assertEqual(seen_cache.check_seen(self.h.root, rows)["cache_hits"], 27)
+        with self.assertRaises(ValueError):
+            applied_cache.update_applied(self.h.root, path)
+        for empty in ([], {"entries": []}, {"jobs": []}, [{"decision": "company_cooloff"}]):
+            self.assertEqual(seen_cache.update_seen(self.h.root, empty)["updated"], 0)
+
+    def test_invalid_seen_updates_do_not_partially_write(self):
+        row = {"job_key": "job:1", "decision": "excluded"}
+        for bad in ({"unknown": []}, {"entries": {}}, {"entries": [None]}, {"jobs": [], "entries": [row]},
+                    [row, {"job_key": "job:2", "outcome": "excluded"}], [row, {"decision": "excluded"}]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                seen_cache.update_seen(self.h.root, bad)
+        self.assertEqual(seen_cache.check_seen(self.h.root, [row])["cache_hits"], 0)
+
+    def test_candidate_jsonl_zero_one_many(self):
+        path = self.h.base / "rows.jsonl"
+        for count in (0, 1, 2):
+            rows = [{"job_key": str(i)} for i in range(count)]
+            path.write_text("\n".join(map(json.dumps, rows)))
+            self.assertEqual(prefilter.read_candidates(path), rows)
+
     def test_seen_cache_hits_and_policy_invalidation(self):
         seen_cache.update_seen(self.h.root, [
             {"job_key": "linkedin:1001", "url": "https://www.linkedin.com/jobs/view/1001/?refId=abc",

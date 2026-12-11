@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
+import fcntl
+from contextlib import contextmanager
 import gzip
 import os
 import tempfile
@@ -18,6 +20,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import html
 import json
+import math
 from pathlib import Path
 import re
 import ssl
@@ -58,6 +61,31 @@ def _strip_html(raw):
     return " ".join(text.split())
 
 
+def _posting_text(value, *, summary=False, conflict=False):
+    # A readable description is still only board evidence, never an admission decision.
+    text = str(value or "").strip()
+    limit = 24000
+    status = ("missing" if not text else "truncated" if len(text) > limit
+              else "summary" if summary else "provided")
+    return {"description": text[:limit], "description_status": status,
+            "needs_detail": conflict or status != "provided"}
+
+
+def _workplace(location, workplace, remote_hint=False):
+    # The explicit workplace category takes precedence over broad "remote capable" flags.
+    mode = str(workplace or "").strip()
+    label = mode.lower().replace("-", "").replace(" ", "")
+    onsite = any(word in label for word in ("hybrid", "onsite", "inoffice"))
+    remote = label in ("remote", "fullyremote", "100%remote") or (not mode and remote_hint is True)
+    conflict = onsite and (remote_hint is True or "remote" in label or "remote" in location.lower())
+    display = "Hybrid" if "hybrid" in label else "Onsite"
+    if remote and "remote" not in location.lower():
+        location = f"{location} (Remote)" if location else "Remote"
+    elif onsite and display.lower() not in location.lower():
+        location = f"{location} ({display})" if location else display
+    return {"location": location, "workplace_type": mode, "location_conflict": conflict}
+
+
 def _ssl_context():
     for candidate in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
         if Path(candidate).is_file():
@@ -86,6 +114,20 @@ def _rate_bucket(url):
     if "oraclecloud.com" in host or "/hcmRestApi/" in url:
         return f"oh:{host}", 2, 0.2
     return None, 0, 0.0
+
+
+def _retry_delay(headers, default):
+    value = headers.get("Retry-After") if headers else None
+    if not value:
+        return default
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return default
+    return max(1.0, seconds) if math.isfinite(seconds) else default
 
 
 def _http_json(url, *, method="GET", body=None, timeout=15, retries=2):
@@ -140,15 +182,10 @@ def _http_json(url, *, method="GET", body=None, timeout=15, retries=2):
             if exc.reason == "Provider cooldown pending":
                 raise
             if exc.code in {429, 502, 503, 504}:
-                retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                default_backoff = (10.0 * (attempt + 1)) if (is_workday and exc.code == 429) else (2.5 * (attempt + 1))
-                try:
-                    sleep_s = max(1.0, float(retry_after)) if retry_after else default_backoff
-                except ValueError:
-                    try:
-                        sleep_s = max(1.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
-                    except (ValueError, TypeError, OverflowError):
-                        sleep_s = default_backoff
+                default_backoff = (10.0 if is_workday and exc.code == 429 else 2.5) * (attempt + 1)
+                sleep_s = _retry_delay(exc.headers, default_backoff)
+                if exc.code == 429:
+                    exc.retry_deadline = time.time() + sleep_s
                 if bucket and exc.code == 429:
                     with _SHARD_LOCK:
                         _SHARD_COOLDOWN_UNTIL[bucket] = max(
@@ -283,7 +320,7 @@ def _parse_greenhouse(route, payload):
             "url": url,
             "provider": "Official ATS",
             "updated_at": item.get("updated_at") or item.get("first_published") or "",
-            "description": _strip_html(item.get("content", ""))[:4000],
+            **_posting_text(_strip_html(item.get("content", ""))),
             "rating": route.get("rating"),
         })
     return jobs
@@ -297,8 +334,12 @@ def _parse_ashby(route, payload):
         if not jid or not url:
             continue
         loc = str(item.get("location") or "").strip()
-        if item.get("isRemote") and "remote" not in loc.lower():
-            loc = f"{loc} (Remote)".strip() if loc else "Remote"
+        locations = [loc]
+        for city in item.get("secondaryLocations") or []:
+            city = str((city.get("location") if isinstance(city, dict) else city) or "").strip()
+            if city and city not in locations:
+                locations.append(city)
+        workplace = _workplace("; ".join(filter(None, locations)), item.get("workplaceType"), item.get("isRemote"))
         desc = item.get("descriptionPlain") or _strip_html(item.get("descriptionHtml", ""))
         jobs.append({
             "job_key": f"{route['company_key']}:ashby:{jid}",
@@ -306,11 +347,11 @@ def _parse_ashby(route, payload):
             "company": route["company"],
             "company_key": route["company_key"],
             "title": str(item.get("title") or "").strip(),
-            "location": loc,
+            **workplace,
             "url": url,
             "provider": "Official ATS",
             "updated_at": item.get("publishedAt") or item.get("updatedAt") or "",
-            "description": str(desc)[:4000],
+            **_posting_text(desc, conflict=workplace["location_conflict"]),
             "rating": route.get("rating"),
         })
     return jobs
@@ -326,8 +367,7 @@ def _parse_lever(route, payload):
             continue
         cats = item.get("categories") or {}
         loc = str(cats.get("location") or "").strip()
-        if str(item.get("workplaceType") or "").lower() == "remote" and "remote" not in loc.lower():
-            loc = f"{loc} (Remote)".strip() if loc else "Remote"
+        workplace = _workplace(loc, item.get("workplaceType"))
         desc = item.get("descriptionPlain") or _strip_html(item.get("description", ""))
         jobs.append({
             "job_key": f"{route['company_key']}:lever:{jid}",
@@ -335,11 +375,11 @@ def _parse_lever(route, payload):
             "company": route["company"],
             "company_key": route["company_key"],
             "title": str(item.get("text") or "").strip(),
-            "location": loc,
+            **workplace,
             "url": url,
             "provider": "Official ATS",
             "updated_at": _iso_from_epoch(item.get("createdAt")) or str(item.get("createdAt") or ""),
-            "description": str(desc)[:4000],
+            **_posting_text(desc, summary=True),
             "rating": route.get("rating"),
         })
     return jobs
@@ -356,19 +396,17 @@ def _parse_smartrecruiters(route, payload):
         loc_obj = item.get("location") or {}
         parts = [loc_obj.get("city"), loc_obj.get("region"), loc_obj.get("country")]
         loc = ", ".join(str(x) for x in parts if x)
-        if loc_obj.get("remote"):
-            loc = f"{loc} (Remote)".strip() if loc else "Remote"
         jobs.append({
             "job_key": f"{route['company_key']}:sr:{jid}",
             "source_job_id": jid,
             "company": route["company"],
             "company_key": route["company_key"],
             "title": str(item.get("name") or "").strip(),
-            "location": loc,
+            **_workplace(loc, item.get("workplaceType"), loc_obj.get("remote")),
             "url": url,
             "provider": "Official ATS",
             "updated_at": str(item.get("releasedDate") or ""),
-            "description": "",
+            **_posting_text(""),
             "rating": route.get("rating"),
         })
     return jobs
@@ -388,19 +426,17 @@ def _parse_workday_page(route, payload):
         else:
             url = f"{base_url}{ext_path if ext_path.startswith('/') else '/' + ext_path}"
         loc = str(item.get("locationsText") or "").strip()
-        if not loc and item.get("remoteType"):
-            loc = str(item.get("remoteType")).strip()
         jobs.append({
             "job_key": f"{route['company_key']}:wd:{jid}",
             "source_job_id": jid,
             "company": route["company"],
             "company_key": route["company_key"],
             "title": title,
-            "location": loc,
+            **_workplace(loc, item.get("remoteType")),
             "url": url,
             "provider": "Official ATS",
             "updated_at": str(item.get("postedOn") or ""),
-            "description": "",
+            **_posting_text(""),
             "rating": route.get("rating"),
         })
     return jobs
@@ -428,25 +464,24 @@ def _parse_eightfold_page(route, payload):
             url = f"{origin}/careers/job/{jid}"
         locs = item.get("locations") or item.get("standardizedLocations") or []
         if isinstance(locs, list) and locs:
-            loc = "; ".join(str(x).strip() for x in locs[:4] if str(x).strip())
+            loc = "; ".join(str(x).strip() for x in locs if str(x).strip())
         else:
             loc = str(item.get("location") or "").strip()
         wlo = str(item.get("workLocationOption") or item.get("work_location_option") or "").lower()
-        if "remote" in wlo and "remote" not in loc.lower():
-            loc = f"{loc} (Remote)".strip() if loc else "Remote"
+        workplace = _workplace(loc, wlo)
         ts = item.get("postedTs") or item.get("t_create") or item.get("t_update") or item.get("creationTs")
-        desc = _strip_html(item.get("job_description", ""))[:4000]
+        desc = _strip_html(item.get("job_description", ""))
         jobs.append({
             "job_key": f"{route['company_key']}:ef:{jid}",
             "source_job_id": jid,
             "company": route["company"],
             "company_key": route["company_key"],
             "title": title,
-            "location": loc,
+            **workplace,
             "url": url,
             "provider": "Official ATS",
             "updated_at": _iso_from_epoch(ts),
-            "description": desc,
+            **_posting_text(desc, conflict=workplace["location_conflict"]),
             "rating": route.get("rating"),
         })
     return jobs
@@ -473,19 +508,17 @@ def _parse_oracle_hcm_page(route, payload):
             continue
         loc = str(item.get("PrimaryLocation") or "").strip()
         wp = str(item.get("WorkplaceType") or "").strip()
-        if "remote" in wp.lower() and "remote" not in loc.lower():
-            loc = f"{loc} (Remote)".strip() if loc else "Remote"
         jobs.append({
             "job_key": f"{route['company_key']}:ohcm:{jid}",
             "source_job_id": jid,
             "company": route["company"],
             "company_key": route["company_key"],
             "title": title,
-            "location": loc,
+            **_workplace(loc, wp),
             "url": f"{prefix}{jid}",
             "provider": "Official ATS",
             "updated_at": str(item.get("PostedDate") or ""),
-            "description": _strip_html(item.get("ShortDescriptionStr", ""))[:4000],
+            **_posting_text(_strip_html(item.get("ShortDescriptionStr", "")), summary=True),
             "rating": route.get("rating"),
         })
     return jobs
@@ -509,7 +542,7 @@ def _parse_janestreet(route, payload):
             "url": url,
             "provider": "Official ATS",
             "updated_at": "",
-            "description": _strip_html(item.get("overview", ""))[:4000],
+            **_posting_text(_strip_html(item.get("overview", "")), summary=True),
             "rating": route.get("rating"),
         })
     return jobs
@@ -539,7 +572,7 @@ def _parse_snap(route, payload):
             "url": url,
             "provider": "Official ATS",
             "updated_at": str(item.get("updated_at") or item.get("updatedAt") or ""),
-            "description": _strip_html(item.get("description", ""))[:4000],
+            **_posting_text(_strip_html(item.get("description", ""))),
             "rating": route.get("rating"),
         })
     return jobs
@@ -757,7 +790,24 @@ def fetch_one_route(route, timeout=15, *, seen_ids=None, max_pages=None):
     except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError) as exc:
         http_status = exc.code if isinstance(exc, urllib.error.HTTPError) else None
         err_text = f"{type(exc).__name__}: {str(exc)[:180]}"
+        throttle = {}
+        if http_status == 429:
+            bucket = _cooldown_bucket(route)
+            with _SHARD_LOCK:
+                until = _SHARD_COOLDOWN_UNTIL.get(bucket, 0)
+            remaining = max(0, until - time.monotonic())
+            deadline = vars(exc).get("retry_deadline")
+            if deadline is None and exc.headers:
+                delay = _retry_delay(exc.headers, 0)
+                deadline = time.time() + delay if delay else None
+            if remaining or deadline:
+                deadline = max(time.time() + remaining, deadline or 0)
+                # Protect timestamp conversion against an impossibly large server delay.
+                deadline = min(deadline, 253402300799)
+                throttle = dict(retry_at=datetime.fromtimestamp(deadline, timezone.utc).isoformat(),
+                                deferred=exc.reason == "Provider cooldown pending")
         return {
+            **throttle,
             "company": route["company"],
             "company_key": route["company_key"],
             "provider": prov,
@@ -788,7 +838,7 @@ def _fetch_cached(root, route, ttl, **kwargs):
     # Only stateless full inventories can be safely shared. Never cache a failure or empty parse.
     if not ttl or route["provider"] not in {"greenhouse", "ashby", "lever"}:
         return fetch_one_route(route, **kwargs)
-    key = q.digest([1, route["company_key"], route["provider"], route["api_url"]])
+    key = q.digest([2, route["company_key"], route["provider"], route["api_url"]])
     folder = root / "staging" / "board-cache"
     if folder.is_symlink() or folder.parent.is_symlink():
         raise q.ProtocolError("Unexpected cache symlink")
@@ -799,7 +849,8 @@ def _fetch_cached(root, route, ttl, **kwargs):
             with gzip.open(path, "rt") as stream:
                 data = json.load(stream)
             age = time.time() - data["fetched_at"]
-            if 0 <= age < ttl * 60 and data["key"] == key and data["jobs"]:
+            if (0 <= age < ttl * 60 and data["key"] == key and data["jobs"]
+                    and data["jobs_digest"] == q.digest(data["jobs"])):
                 jobs = [dict(j, company=route["company"], rating=route.get("rating")) for j in data["jobs"]]
                 return dict(route, ok=True, jobs=jobs, http_status=200, elapsed_ms=0, cache_age_seconds=int(age),
                             total_jobs=len(jobs), board_total=len(jobs))
@@ -811,11 +862,143 @@ def _fetch_cached(root, route, ttl, **kwargs):
         try:
             with os.fdopen(fd, "wb") as out:
                 with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=1) as stream:
-                    stream.write(q.canonical({"key": key, "jobs": result["jobs"], "fetched_at": time.time()}).encode())
+                    stream.write(q.canonical({"key": key, "jobs": result["jobs"],
+                                              "jobs_digest": q.digest(result["jobs"]), "fetched_at": time.time()}).encode())
             os.replace(tmp, path)
         finally:
             Path(tmp).unlink(missing_ok=True)
     return result
+
+
+def _cooldown_bucket(route):
+    bucket, _, _ = _rate_bucket(route["api_url"])
+    return bucket or q.digest(route["api_url"])
+
+
+def _save_cooldown(root, route, result):
+    # A provider may throttle several boards at once. Keep the longest deadline across restarts.
+    until = result.get("retry_at")
+    if not until or result.get("deferred"):
+        return
+    with q.locked(root) as base:
+        path = base / "board-cooldowns.json"
+        if path.is_symlink():
+            raise q.ProtocolError("Unexpected cooldown symlink")
+        times = q.read(path) if path.exists() else {}
+        bucket = _cooldown_bucket(route)
+        if bucket not in times or q.timestamp(until) > q.timestamp(times[bucket]):
+            times[bucket] = until
+            q.atomic(path, times)
+
+
+def _deferred(root, route):
+    path = root / "state" / "board-cooldowns.json"
+    if path.is_symlink():
+        raise q.ProtocolError("Unexpected cooldown symlink")
+    until = q.read(path).get(_cooldown_bucket(route)) if path.exists() else None
+    if until and q.timestamp(until).timestamp() > time.time():
+        return dict(route, ok=False, http_status=429, failure_class="transient_rate_limit",
+                    elapsed_ms=0, error="Provider cooldown pending", deferred=True,
+                    retry_at=until, jobs=[], total_jobs=0, board_total=0)
+    return None
+
+
+@contextmanager
+def _progress_folder(root, run_id, lane):
+    if run_id is None:
+        yield None
+        return
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", run_id):
+        raise q.ProtocolError("Invalid ATS run ID")
+    folder = root
+    for part in ("staging", "board-progress", run_id, lane):
+        folder = folder / part
+        if folder.is_symlink():
+            raise q.ProtocolError("Unexpected board progress symlink")
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Serialize only the same run and lane. Never hold the installation lock during network I/O.
+    with open(folder / ".writer.lock", "a+", opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW, 0o600)) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise q.ProtocolError("This ATS run and lane already have a writer") from exc
+        yield folder
+
+
+class _Progress:
+    """Publish immutable per-route diffs before touching shared snapshots."""
+    def __init__(self, folder, run_id, lane, routes, options):
+        self.folder = folder
+        self.path = folder / "progress.json"
+        self.contract = q.digest([1, run_id, lane, routes, options])
+        self.index = dict(schema_version=1, run_id=run_id, lane=lane, contract=self.contract,
+                          routes_total=len(routes), routes={})
+        if self.path.is_symlink():
+            raise q.ProtocolError("Unexpected board index symlink")
+        if self.path.exists():
+            prior = q.read(self.path)
+            if prior.get("contract") != self.contract:
+                raise q.ProtocolError("ATS run inputs changed. Choose a new run ID.")
+            self.index["routes"] = {k: r for k, r in prior["routes"].items() if r["status"] == "ok"}
+
+    def publish(self, status):
+        self.index.update(status=status, routes_completed=len(self.index["routes"]), updated_at=q.now())
+        q.atomic(self.path, self.index)
+
+    def recover(self, route, snapshot):
+        key = route["company_key"]
+        entry = self.index["routes"].get(key)
+        if not entry or entry["status"] != "ok":
+            return None
+        # Never use a filename supplied by a source or a corrupted checkpoint.
+        digest = entry["digest"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or entry["file"] != digest + ".json":
+            raise q.ProtocolError("Invalid checkpoint reference")
+        path = self.folder / entry["file"]
+        if not path.is_file() or path.is_symlink():
+            raise q.ProtocolError("Missing or unsafe checkpoint")
+        record = q.read(path)
+        res = record["result"]
+        if (q.digest(record) != digest or record.get("contract") != self.contract
+                or res.get("company_key") != key or not res["ok"] or not res["live_ids"]):
+            raise q.ProtocolError("Mismatched route result")
+        # A restart can happen before the snapshot commit or after it but before CLI output.
+        if snapshot.get("board_receipt") == digest:
+            if q.digest(snapshot["job_ids"]) != record["after_ids"]:
+                raise q.ProtocolError("Recovered board history changed")
+        elif record["before"] != q.digest(snapshot):
+            raise q.ProtocolError("Cannot replay across a newer snapshot")
+        if "cache_age_seconds" in res:
+            age = max(0, time.time() - q.timestamp(record["checked_at"]).timestamp())
+            res["cache_age_seconds"] += int(age)
+        return dict(res, board_receipt=digest, recovered=True)
+
+    def save(self, res, snapshot):
+        key = res["company_key"]
+        after = _merge_snapshot_ids(res["provider"], snapshot.get("job_ids", []), res["live_ids"])
+        record = dict(contract=self.contract, checked_at=q.now(), result=res,
+                      before=q.digest(snapshot), after_ids=q.digest(after))
+        digest = q.digest(record)
+        name = digest + ".json"
+        q.atomic(self.folder / name, record)
+        status = ("throttled" if res.get("retry_at") else "failed" if not res["ok"]
+                  else "ok" if res["live_ids"] else "empty")
+        self.index["routes"][key] = dict(company=res["company"], provider=res["provider"], status=status,
+                                        file=name, digest=digest, retry_at=res.get("retry_at"))
+        self.publish("running")
+        res["board_receipt"] = digest
+
+
+def _collect_route(root, route, cache_minutes, prior, timeout, max_pages):
+    seen = set(prior.get("job_ids", ()))
+    res = _deferred(root, route) or _fetch_cached(
+        root, route, cache_minutes, timeout=timeout, seen_ids=seen, max_pages=max_pages)
+    _save_cooldown(root, route, res)
+    # Do not duplicate every historical posting in the progress spool.
+    jobs = res.pop("jobs")
+    res["live_ids"] = [job["source_job_id"] for job in jobs]
+    res["new_jobs"] = [job for job in jobs if job["source_job_id"] not in seen]
+    return res
 
 
 def run_ats_diff(
@@ -829,7 +1012,7 @@ def run_ats_diff(
     snapshot_file=SNAPSHOT_FILE,
     health_file=HEALTH_FILE,
     max_pages=None,
-    lane="all", cache_minutes=0,
+    lane="all", cache_minutes=0, run_id=None,
 ):
     """Fetch all supported public ATS routes concurrently and emit only new/changed jobs."""
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
@@ -843,183 +1026,209 @@ def run_ats_diff(
             fallback_companies = []
     started = time.monotonic()
 
-    # Read prior snapshot and health before fetching so windowed feeds early-stop and quarantined routes circuit-break
-    prior_lookup = {}
-    prior_health = {}
-    snap_read_path = root / "state" / snapshot_file
-    health_read_path = root / "state" / health_file
-    if snap_read_path.exists():
-        try:
-            prior_lookup = q.read(snap_read_path).get("boards", {})
-        except Exception:
-            prior_lookup = {}
-    if health_read_path.exists():
-        try:
-            prior_health = q.read(health_read_path).get("boards", {})
-        except Exception:
-            prior_health = {}
+    for filename in (snapshot_file, health_file):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", filename):
+            raise q.ProtocolError("Invalid board state filename")
+    if snapshot_file == health_file or len({r["company_key"] for r in routes}) != len(routes):
+        raise q.ProtocolError("Ambiguous ATS snapshot or company keys")
+    with _progress_folder(root, run_id, lane) as folder:
+        with q.locked(root) as base:
+            snap_path = base / snapshot_file
+            health_path = base / health_file
+            if snap_path.is_symlink() or health_path.is_symlink():
+                raise q.ProtocolError("Unexpected board state symlink")
+            prior_lookup = q.read(snap_path)["boards"] if snap_path.exists() else {}
+            prior_health = q.read(health_path)["boards"] if health_path.exists() else {}
 
-    active_routes = []
-    quarantined_skipped = []
-    for route in routes:
-        h_prev = prior_health.get(route["company_key"], {})
-        if h_prev.get("status") == "quarantined":
-            quarantined_skipped.append(route["company"])
-            continue
-        active_routes.append(route)
+        active_routes = []
+        quarantined_skipped = []
+        for route in routes:
+            if prior_health.get(route["company_key"], {}).get("status") == "quarantined":
+                quarantined_skipped.append(route["company"])
+            else:
+                active_routes.append(route)
 
-    results = []
-    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 20))) as pool:
-        futures = [
-            pool.submit(
-                _fetch_cached, root, route, cache_minutes,
-                timeout=timeout,
-                seen_ids=set(prior_lookup.get(route["company_key"], {}).get("job_ids", [])),
-                max_pages=max_pages,
-            )
-            for route in active_routes
-        ]
-        for fut in as_completed(futures):
-            results.append(fut.result())
-    results.sort(key=lambda r: r["company"].casefold())
+        options = [snapshot_file, health_file, max_pages, update_snapshot]
+        progress = _Progress(folder, run_id, lane, active_routes, options) if folder else None
+        results = []
+        pending = []
+        for route in active_routes:
+            prior = prior_lookup.get(route["company_key"], {})
+            recovered = progress.recover(route, prior) if progress else None
+            if recovered:
+                results.append(recovered)
+            else:
+                pending.append(route)
+        if progress:
+            progress.publish("running")
+        with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 20))) as pool:
+            futures = [pool.submit(_collect_route, root, route, cache_minutes,
+                                   prior_lookup.get(route["company_key"], {}), timeout, max_pages)
+                       for route in pending]
+            for fut in as_completed(futures):
+                result = fut.result()
+                if progress:
+                    progress.save(result, prior_lookup.get(result["company_key"], {}))
+                results.append(result)
+        results.sort(key=lambda r: r["company"].casefold())
 
-    now_iso = q.now()
-    with q.locked(root) as base:
-        snap_path = base / snapshot_file
-        health_path = base / health_file
-        snapshots = q.read(snap_path) if snap_path.exists() else {"schema_version": 1, "boards": {}}
-        health = q.read(health_path) if health_path.exists() else {"schema_version": 1, "boards": {}}
-        prior_boards = snapshots.setdefault("boards", {})
-        health_boards = health.setdefault("boards", {})
+        # Screen the raw diffs before advancing history. A failed screen must be safely replayable.
+        new_jobs = [j for result in results for j in result["new_jobs"]]
+        prefilter_summary = None
+        candidates_for_llm = new_jobs
+        if run_prefilter and new_jobs:
+            pf = prefilter_candidates(config, new_jobs)
+            prefilter_summary = {k: pf[k] for k in ("total", "kept_count", "rejected_count", "reasons")}
+            candidates_for_llm = pf["keep_for_llm"]
 
-        new_jobs = []
-        failed_routes = []
-        suspect_empty_routes = []
-        repair_needed_routes = []
-        ok_count = 0
-        total_live = 0
-        unchanged_skipped = 0
+        now_iso = q.now()
+        with q.locked(root) as base:
+            snapshots = q.read(snap_path) if snap_path.exists() else {"schema_version": 1, "boards": {}}
+            health = q.read(health_path) if health_path.exists() else {"schema_version": 1, "boards": {}}
+            prior_boards = snapshots.setdefault("boards", {})
+            health_boards = health.setdefault("boards", {})
+            # Other lanes may commit during collection. Only reject overlapping writers.
+            for res in results:
+                key = res["company_key"]
+                if (prior_boards.get(key) != prior_lookup.get(key)
+                        or health_boards.get(key) != prior_health.get(key)):
+                    raise q.ProtocolError(f"Board state changed during fetch: {key}. Resume against current history.")
 
-        for res in results:
-            ck = res["company_key"]
-            h = health_boards.setdefault(ck, {
-                "company": res["company"],
-                "provider": res["provider"],
-                "api_url": res["api_url"],
-                "status": "healthy",
-                "consecutive_failures": 0,
-                "consecutive_empty_parses": 0,
-                "repair_attempts": 0,
-            })
-            h["company"] = res["company"]
-            h["provider"] = res["provider"]
-            h["api_url"] = res["api_url"]
+            failed_routes = []
+            suspect_empty_routes = []
+            repair_needed_routes = []
+            ok_count = 0
+            total_live = 0
+            unchanged_skipped = 0
 
-            if not res["ok"]:
-                fclass = res.get("failure_class") or classify_failure(res.get("error", ""), res.get("http_status"))
-                h["consecutive_failures"] = int(h.get("consecutive_failures", 0)) + 1
-                h["failure_class"] = fclass
-                h["last_error"] = res["error"]
-                h["last_http_status"] = res.get("http_status")
-                h["last_checked_at"] = now_iso
-                is_transient = fclass in {"transient_rate_limit", "transient_network"}
-                threshold = 3 if is_transient else 2
-                if h.get("status") != "quarantined":
-                    if h["consecutive_failures"] >= threshold:
+            for res in results:
+                ck = res["company_key"]
+                h = health_boards.setdefault(ck, {
+                    "company": res["company"],
+                    "provider": res["provider"],
+                    "api_url": res["api_url"],
+                    "status": "healthy",
+                    "consecutive_failures": 0,
+                    "consecutive_empty_parses": 0,
+                    "repair_attempts": 0,
+                })
+                h["company"] = res["company"]
+                h["provider"] = res["provider"]
+                h["api_url"] = res["api_url"]
+
+                if not res["ok"]:
+                    fclass = res.get("failure_class") or classify_failure(res.get("error", ""), res.get("http_status"))
+                    if not res.get("deferred"):
+                        h["consecutive_failures"] = int(h.get("consecutive_failures", 0)) + 1
+                    h["failure_class"] = fclass
+                    h["last_error"] = res["error"]
+                    if not res.get("deferred"):
+                        h["last_http_status"] = res.get("http_status")
+                        h["last_checked_at"] = now_iso
+                    is_transient = fclass in {"transient_rate_limit", "transient_network"}
+                    threshold = 3 if is_transient else 2
+                    if res.get("retry_at"):
+                        h["retry_at"] = res["retry_at"]
+                    else:
+                        h.pop("retry_at", None)
+                    if h.get("status") != "quarantined":
+                        if not res.get("deferred") and h["consecutive_failures"] >= threshold:
+                            h["status"] = "needs_repair"
+                            repair_needed_routes.append({
+                                "company": res["company"], "company_key": ck, "provider": res["provider"],
+                                "api_url": res["api_url"], "failure_class": fclass,
+                                "consecutive_failures": h["consecutive_failures"], "error": res["error"],
+                            })
+                        else:
+                            h["status"] = "transient_retry" if is_transient else "degraded_watching"
+                    failed_routes.append({
+                        "company": res["company"], "provider": res["provider"], "api_url": res["api_url"],
+                        "failure_class": fclass, "consecutive_failures": h["consecutive_failures"],
+                        "status": h["status"], "error": res["error"],
+                        **({"retry_at": res["retry_at"], "deferred": res["deferred"]} if res.get("retry_at") else {}),
+                    })
+                    continue
+
+                if (res.get("recovered") and prior_boards.get(ck, {}).get("board_receipt") == res["board_receipt"]
+                        and h.get("board_receipt") == res["board_receipt"]):
+                    ok_count += 1
+                    total_live += len(res["live_ids"])
+                    unchanged_skipped += len(res["live_ids"]) - len(res["new_jobs"])
+                    continue
+                h.pop("retry_at", None)
+                # Never let a silent empty response erase a previously populated snapshot.
+                prev_jobs = int(h.get("last_job_count") or len(prior_boards.get(ck, {}).get("job_ids", [])))
+                if res["total_jobs"] == 0 and prev_jobs and not h.get("verified_empty_ok"):
+                    h["consecutive_empty_parses"] = int(h.get("consecutive_empty_parses", 0)) + 1
+                    h["consecutive_failures"] = int(h.get("consecutive_failures", 0)) + 1
+                    h["failure_class"] = "suspect_empty_parse"
+                    h["last_error"] = f"HTTP 200 parsed 0 jobs (previous count: {prev_jobs})"
+                    h["last_checked_at"] = now_iso
+                    if h["consecutive_empty_parses"] >= 2:
                         h["status"] = "needs_repair"
                         repair_needed_routes.append({
                             "company": res["company"], "company_key": ck, "provider": res["provider"],
-                            "api_url": res["api_url"], "failure_class": fclass,
-                            "consecutive_failures": h["consecutive_failures"], "error": res["error"],
+                            "api_url": res["api_url"], "failure_class": "suspect_empty_parse",
+                            "consecutive_failures": h["consecutive_failures"], "error": h["last_error"],
                         })
                     else:
-                        h["status"] = "transient_retry" if is_transient else "degraded_watching"
-                failed_routes.append({
-                    "company": res["company"], "provider": res["provider"], "api_url": res["api_url"],
-                    "failure_class": fclass, "consecutive_failures": h["consecutive_failures"],
-                    "status": h["status"], "error": res["error"],
-                })
-                continue
-
-            # Silent empty-parse guard: HTTP 200 with 0 jobs when board previously had >= 5 active jobs
-            prev_jobs = int(h.get("last_job_count", 0))
-            if res["total_jobs"] == 0 and prev_jobs >= 5 and not h.get("verified_empty_ok"):
-                h["consecutive_empty_parses"] = int(h.get("consecutive_empty_parses", 0)) + 1
-                h["consecutive_failures"] = int(h.get("consecutive_failures", 0)) + 1
-                h["failure_class"] = "suspect_empty_parse"
-                h["last_error"] = f"HTTP 200 parsed 0 jobs (previous count: {prev_jobs})"
-                h["last_checked_at"] = now_iso
-                if h["consecutive_empty_parses"] >= 2:
-                    h["status"] = "needs_repair"
-                    repair_needed_routes.append({
-                        "company": res["company"], "company_key": ck, "provider": res["provider"],
-                        "api_url": res["api_url"], "failure_class": "suspect_empty_parse",
-                        "consecutive_failures": h["consecutive_failures"], "error": h["last_error"],
+                        h["status"] = "degraded_watching"
+                    suspect_empty_routes.append({
+                        "company": res["company"], "provider": res["provider"], "api_url": res["api_url"],
+                        "previous_job_count": prev_jobs, "consecutive_empty_parses": h["consecutive_empty_parses"],
                     })
-                else:
-                    h["status"] = "degraded_watching"
-                suspect_empty_routes.append({
-                    "company": res["company"], "provider": res["provider"], "api_url": res["api_url"],
-                    "previous_job_count": prev_jobs, "consecutive_empty_parses": h["consecutive_empty_parses"],
-                })
-                # Do NOT overwrite prior snapshot on a suspect empty parse!
-                continue
+                    # Do NOT overwrite prior snapshot on a suspect empty parse!
+                    continue
 
-            ok_count += 1
-            h["status"] = "healthy"
-            h["consecutive_failures"] = 0
-            h["consecutive_empty_parses"] = 0
-            h["failure_class"] = None
-            h["last_error"] = None
-            h["last_http_status"] = 200
-            h["last_checked_at"] = now_iso
-            h["last_job_count"] = res["total_jobs"]
-            h["board_total"] = res.get("board_total", res["total_jobs"])
-            if res["total_jobs"] > 0:
-                h["verified_empty_ok"] = False
-
-            prior_ids = prior_boards.get(ck, {}).get("job_ids", [])
-            seen_ids = set(prior_ids)
-            live_ids = []
-            for job in res["jobs"]:
-                total_live += 1
-                live_ids.append(job["source_job_id"])
-                if job["source_job_id"] not in seen_ids:
-                    new_jobs.append(job)
+                ok_count += 1
+                if progress:
+                    h["board_receipt"] = res["board_receipt"]
                 else:
-                    unchanged_skipped += 1
+                    h.pop("board_receipt", None)
+                h["status"] = "healthy"
+                h["consecutive_failures"] = 0
+                h["consecutive_empty_parses"] = 0
+                h["failure_class"] = None
+                h["last_error"] = None
+                h["last_http_status"] = 200
+                h["last_checked_at"] = now_iso
+                h["last_job_count"] = res["total_jobs"]
+                h["board_total"] = res.get("board_total", res["total_jobs"])
+                if res["total_jobs"] > 0:
+                    h["verified_empty_ok"] = False
+
+                prior_ids = prior_boards.get(ck, {}).get("job_ids", [])
+                live_ids = res["live_ids"]
+                total_live += len(live_ids)
+                unchanged_skipped += len(live_ids) - len(res["new_jobs"])
+
+                if update_snapshot:
+                    prior_boards[ck] = {
+                        "company": res["company"],
+                        "provider": res["provider"],
+                        "updated_at": now_iso,
+                        **({"board_receipt": res["board_receipt"]} if progress else {}),
+                        "job_ids": _merge_snapshot_ids(res["provider"], prior_ids, live_ids),
+                    }
 
             if update_snapshot:
-                prior_boards[ck] = {
-                    "company": res["company"],
-                    "provider": res["provider"],
-                    "updated_at": now_iso,
-                    "job_ids": _merge_snapshot_ids(res["provider"], prior_ids, live_ids),
-                }
+                snapshots["updated_at"] = now_iso
+                q.atomic(snap_path, snapshots)
+            health["updated_at"] = now_iso
+            q.atomic(health_path, health)
 
-        if update_snapshot:
-            snapshots["updated_at"] = now_iso
-            q.atomic(snap_path, snapshots)
-        health["updated_at"] = now_iso
-        q.atomic(health_path, health)
-
-    prefilter_summary = None
-    candidates_for_llm = new_jobs
-    if run_prefilter and new_jobs:
-        pf = prefilter_candidates(config, new_jobs)
-        prefilter_summary = {
-            "total": pf["total"],
-            "kept_count": pf["kept_count"],
-            "rejected_count": pf["rejected_count"],
-            "reasons": pf["reasons"],
-        }
-        candidates_for_llm = pf["keep_for_llm"]
+        if progress:
+            progress.publish("partial" if failed_routes or suspect_empty_routes or quarantined_skipped else "complete")
 
     return {
         "schema_version": 1,
         "checked_at": now_iso,
         "elapsed_seconds": round(time.monotonic() - started, 2),
         "lane": lane,
+        "run_id": run_id,
+        "routes_recovered": sum(bool(r.get("recovered")) for r in results),
+        "retry_routes": [r for r in failed_routes if r.get("retry_at")],
+        "details_required_count": sum(bool(j.get("needs_detail")) for j in candidates_for_llm),
         "cache_age_seconds": {r["company_key"]: r["cache_age_seconds"] for r in results if "cache_age_seconds" in r},
         "routes_attempted": len(active_routes),
         "routes_quarantined_skipped": len(quarantined_skipped),

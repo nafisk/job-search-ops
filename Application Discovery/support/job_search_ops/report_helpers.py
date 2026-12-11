@@ -74,14 +74,16 @@ def _format_role_item(role):
     url_val = role["url"]
     has_ref = bool(role.get("referral_available", False))
     has_prior = bool(role.get("possible_prior_application", False))
-    badges = (" [Referral available]" if has_ref else "") + (" [Possible prior application — check Gmail]" if has_prior else "")
+    label = ("[Prior preparation — review before opening]" if role.get("prior_preparation")
+             else "[Possible prior application — check Gmail]")
+    badges = (" [Referral available]" if has_ref else "") + (" " + label if has_prior else "")
     md_line = f"- {company} · [{title}](<{url_val}>){badges}"
     plain_line = f"- {company} · {title}{badges} ({url_val})"
     esc_b = ""
     if has_ref:
         esc_b += " <span>[Referral available]</span>"
     if has_prior:
-        esc_b += " <span>[Possible prior application — check Gmail]</span>"
+        esc_b += f" <span>{label}</span>"
     html_line = f'<li>{html.escape(company)} &middot; <a href="{html.escape(url_val, quote=True)}">{html.escape(title)}</a>{esc_b}</li>'
     return md_line, plain_line, html_line
 
@@ -101,7 +103,7 @@ def current_inventory(config, roles):
     checks = q.read(path) if path.exists() else {}
     for role in roles:
         url = role.get("posting_url") or role.get("url")
-        if checks.get(url, {}).get("status") == "closed":
+        if checks.get(url, {}).get("status") in {"closed", "mismatch", "review"}:
             continue
         if any(p.search(role.get("company") or "") for p in employers):
             continue
@@ -134,6 +136,10 @@ def _filter_roles_for_brief(root, roles, *, as_of=None, blocklist_path=None, fil
             "is_fresh_24h": bool(role.get("is_fresh_24h", False)),
             "first_seen": str(role.get("first_seen") or "").strip(),
             "possible_prior_application": bool(role.get("possible_prior_application", False)),
+            "prior_preparation": bool(role.get("prior_preparation", False)),
+            "aliases": role.get("aliases", []),
+            "application_url": role.get("application_url", ""),
+            "direct_apply_url": role.get("direct_apply_url", ""),
             "_synth_key": jk,
         }
         candidates.append(cand)
@@ -146,6 +152,8 @@ def _filter_roles_for_brief(root, roles, *, as_of=None, blocklist_path=None, fil
     active_cooloffs = cooloff.active_cooloff_map(root, as_of=as_of, blocklist_path=blocklist_path)
     ac = applied_cache.check_applied(root, candidates)
     verified_keys = {x.get("job_key") for x in ac["verified_applied"] if x.get("job_key")}
+    prepared_keys = {p["candidate"].get("job_key") for p in ac["possible_prior_application"]
+                     if p.get("match_kind") == "prior_preparation_review"}
     possible_keys = {
         p["candidate"].get("job_key")
         for p in ac["possible_prior_application"]
@@ -165,6 +173,7 @@ def _filter_roles_for_brief(root, roles, *, as_of=None, blocklist_path=None, fil
             continue
         if skey in possible_keys:
             cand["possible_prior_application"] = True
+            cand["prior_preparation"] = skey in prepared_keys
         kept.append(cand)
     return kept, suppressed_applied, suppressed_cooloff
 
@@ -182,7 +191,6 @@ def _backlog_sort_key(role):
 def _load_unapplied_backlog(config, *, exclude_urls, exclude_keys, as_of=None, blocklist_path=None):
     """Load remaining unapplied `New` rows from Job Tracker.xlsx outside today's brief."""
     from . import applied_cache, local_excel, setup
-    from .seen_cache import normalize_url
 
     tracker = config.get("tracker") or {}
     if tracker.get("provider") != "local_xlsx" or not tracker.get("path"):
@@ -204,7 +212,7 @@ def _load_unapplied_backlog(config, *, exclude_urls, exclude_keys, as_of=None, b
         jk = str(row.get("Job Key") or "").strip()
         if jk and jk in exclude_keys:
             continue
-        variants = set(applied_cache._url_variants(normalize_url(url_val)))
+        variants = set(applied_cache._url_variants(url_val))
         if variants & exclude_urls:
             continue
         ref = str(row.get("Referral") or "").strip().casefold()
@@ -236,6 +244,7 @@ def _load_unapplied_backlog(config, *, exclude_urls, exclude_keys, as_of=None, b
             "url": r["url"],
             "referral_available": r["referral_available"],
             "possible_prior_application": r["possible_prior_application"],
+            "prior_preparation": r["prior_preparation"],
             "first_seen": r.get("first_seen", ""),
             "source": r["source"],
         }
@@ -288,7 +297,6 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
     """Render identical prioritized chat markdown, plain-text, and HTML email bodies."""
     from . import applied_cache
     from .cooloff import newly_expired_cooloffs
-    from .seen_cache import normalize_url
 
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
     root = config["instance_root"]
@@ -321,7 +329,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
     grouped = {}
     for role in filtered_roles:
         url_val = role["url"]
-        variants = set(applied_cache._url_variants(normalize_url(url_val))) or {url_val}
+        variants = set(applied_cache._url_variants(url_val)) or {url_val}
         if variants & seen_urls:
             continue
         seen_urls.update(variants)
@@ -336,6 +344,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
             "referral_available": bool(role.get("referral_available", False)),
             "is_fresh_24h": bool(role.get("is_fresh_24h", False)),
             "possible_prior_application": bool(role.get("possible_prior_application", False)),
+            "prior_preparation": bool(role.get("prior_preparation", False)),
             "source": src,
         })
 
@@ -365,7 +374,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
         seen_backlog = set(kept_url_variants)
         for item in filtered_backlog:
             url_val = item["url"]
-            variants = set(applied_cache._url_variants(normalize_url(url_val))) or {url_val}
+            variants = set(applied_cache._url_variants(url_val)) or {url_val}
             if variants & seen_backlog:
                 continue
             jk = item.get("job_key") or ""
@@ -378,6 +387,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
                 "url": url_val,
                 "referral_available": bool(item.get("referral_available", False)),
                 "possible_prior_application": bool(item.get("possible_prior_application", False)),
+                "prior_preparation": bool(item.get("prior_preparation", False)),
                 "first_seen": item.get("first_seen", ""),
                 "source": item["source"],
             })
@@ -442,6 +452,8 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
             c_lis.append(f"<li>{html.escape(line)}</li>")
         html_sections.append(f"<p><strong>{html.escape(heading)}</strong></p>\n<ul>\n" + "\n".join(c_lis) + "\n</ul>")
 
+    # Private operational notes are chat-only. Only approved public hold labels
+    # are rendered in all formats. No free-form diagnostics go to email.
     if note:
         md_lines.extend(["", note.strip()])
 
@@ -536,6 +548,14 @@ def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
     html_body = (out / "email.html").read_text(encoding="utf-8")
     parser = _HTMLAnchorCheck()
     parser.feed(html_body)
+    all_roles = [role for group in snapshot["groups"] for role in group["roles"]] + snapshot.get("backlog_roles", [])
+    for field, text in (("referral_available", "[Referral available]"),
+                        ("prior_preparation", "[Prior preparation — review before opening]"),
+                        ("possible_prior_application", "[Possible prior application — check Gmail]")):
+        expected = sum(bool(role.get(field)) for role in all_roles
+                       if field != "possible_prior_application" or not role.get("prior_preparation"))
+        if not (expected == md.count(text) == plain.count(text) == html.unescape(html_body).count(text)):
+            raise q.ProtocolError("Role review labels differ across delivery formats")
 
     md_links = re.findall(r"\]\(<([^>]+)>\)", md)
     plain_links = re.findall(r"\((https?://[^\s)]+)\)", plain)

@@ -77,9 +77,9 @@ def history(root):
                 continue
             status = entry.get("status") or entry.get("outcome")
             result = {"complete": "ok", "complete_with_exceptions": "partial"}.get(status, status or "unknown")
-            if result == "ok" and (entry.get("gmail_coverage_gap") or entry.get("gmail_status") == "unavailable"):
+            if result == "ok" and (entry.get("gmail_coverage_gap") or entry.get("gmail_gap") or entry.get("gmail_status") == "unavailable"):
                 result = "partial"
-            runs[key] = dict(source=entry.get("source") or key.split("-")[0],
+            runs[key] = dict(run_id=key, source=entry.get("source") or key.split("-")[0],
                              slot=entry.get("slot_key") or entry.get("recorded_at", "")[:16],
                              status=result, stages={}, started=entry.get("recorded_at", ""))
     for path in (root / "state/run-health").glob("*.json"):
@@ -148,7 +148,9 @@ def preview(brief, families):
     ranked = sorted(roles, key=lambda j: -score(j, today, families))
     def link(j):
         url = escape(q.url(j["url"]), quote=True)
-        flag = " · Check prior application" if j.get("possible_prior_application") else (" · Referral" if j.get("referral_available") else "")
+        flag = (" · Prior preparation" if j.get("prior_preparation") else
+                " · Check prior application" if j.get("possible_prior_application") else
+                " · Referral" if j.get("referral_available") else "")
         return f'<li><strong>{escape(j["company"])}</strong> · <a href="{url}" rel="noreferrer">{escape(j["title"])}</a>{flag}</li>'
     holds = [j for j in ranked if j.get("possible_prior_application")]
     clean = [j for j in ranked if not j.get("possible_prior_application")]
@@ -192,6 +194,32 @@ def render(config, today, preview_path=None, example=None):
                   strip(current["stages"]), '<p>✅ Verified　🟡 Partial　⛔ Blocked　❌ Failed　➖ Skipped　❓ Unknown　⏳ Running</p>']
         if example:
             parts.append('<p>December 11 reconstruction. Gmail was unavailable during the run. Scheduled prefill was added later.</p>')
+        parts.append('</section>')
+    if not preview_path and (root / "staging/linkedin/slots").is_dir() and (root / "staging/careers_dataset/slots").is_dir():
+        from .daily import inputs, saved_runs
+        rollup = inputs(config, today.isoformat())
+        writes = list(saved_runs(root, wb, today.isoformat(), runs))
+        parts.append('<section><h2>Verified tracker additions</h2>')
+        if not writes:
+            parts.append('<p>No verified morning save receipt available.</p>')
+        for write in writes:
+            label = "Morning run" if len(writes) == 1 else escape(write["run_id"])
+            breakdown = " · ".join(f"{escape(SOURCE_LABEL.get(k, k))} {v}" for k, v in write["sources"].items())
+            parts.append(f'<p><b>{label} · {write["saved"]} added</b><br>{breakdown}</p>')
+        parts.append('</section>')
+        parts.append('<section><h2>Morning inputs</h2><p>Includes the previous evening. Staged counts precede duplicate and application checks.</p>')
+        for stage in rollup["collector_slots"]:
+            label = stage["slot"] + " · " + SOURCE_LABEL.get(stage["source"], stage["source"])
+            if "staged" not in stage:
+                parts.append('<p>' + badge(label, "unknown") + ' Check source evidence</p>')
+                continue
+            status = "ok" if stage["status"] == "complete" else "partial"
+            count = str(stage["staged"]) + " staged"
+            if "sightings" in stage:
+                count += f' · {stage["sightings"]} sightings · {stage["unique"]} unique IDs'
+            parts.append('<p>' + badge(label, status) + ' ' + count + (' · processed' if stage["consumed"] else ' · pending') + '</p>')
+        if rollup["linkedin_unique_verified"] is not None:
+            parts.append(f'<p><b>{rollup["linkedin_unique_verified"]} distinct LinkedIn postings across both scans</b></p>')
         parts.append('</section>')
     queue_path = root / "state/preparation.json"
     if queue_path.exists():

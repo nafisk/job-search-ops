@@ -59,6 +59,25 @@ NON_ENG_TITLE_PATTERNS = tuple(
     )
 )
 
+# Only reject well-defined occupations. Keep software roles even in a retail or logistics team.
+ENGINEERING_SIGNAL = re.compile(
+    r"\b(?:engineer\w*|software|developer|programmer|platform|architect|data scientist)\b", re.I
+)
+OCCUPATION_FILTERS = tuple(re.compile(p, re.I) for p in (
+    # retail shifts
+    r"^(?:(?:seasonal |spanish bilingual )?(?:retail (?:sales (?:associate|floor support|or stock)|stock|cashier|customer service)|beauty (?:sales|concierge)|early morning retail stock)|(?:shift supervisor|barista) - store#|mobile associate.*?retail sales|(?:food (?:service|& beverage)|specialty sales|general merchandise|service & engagement) team leader|target security specialist - |seasonal: overnight inbound|full time hourly warehouse operations|alterations & tailor shop|dishwasher - )",
+    # branch banking
+    r"^(?:part-time (?:teller|universal banker)|personal banker|mortgage lending officer)\b",
+    # vehicle service
+    r"^(?:.*? - )?(?:(?:advanced|experienced|skilled|mid-level) )?(?:car detailer|auto (?:painter|body (?:repair )?(?:technician|tech)|upholstery repair technician|interior repair/glass repair technician)|paintless dent repair technician|brake and tire technician|diesel technician(?:/mechanic)?)(?:\b|$)",
+    # driving
+    r"^(?:(?:customer (?:service |advocate )?|vehicle )?delivery (?:driver|advocate)|(?:flex )?truck driver|transport driver|lot (?:driver|attendant)|customer (?:service )?advocate[,-]? vending machine)\b",
+    # retail
+    r"^(?:(?:service counter|bakery|deli-bakery|deli|produce|store|meat|grocery|front end|fuel center|cheese shop|pharmacy|beer-wine-liqr)[ /-]+(?:deli |night |courtesy )?(?:clerk|cashier|technician|specialty wine steward)|bakery/deli clerk|courtesy clerk/grocery bagger|starbucks barista|pharmacy technician)\b",
+    # other
+    r"^(?:sales development representative|inbound sales development representative|member service representative|customer service representative|research assistant - pfe|data center technician|body shop technician)\b",
+))
+
 US_LOCATION_SIGNALS = re.compile(
     r"\b(?:united states|u\.s\.a?\.?|us\b|new york|nyc|ny\b|manhattan|brooklyn|jersey city|"
     r"hoboken|california|san francisco|seattle|austin|boston|chicago|remote\s*[-–(]*\s*us|"
@@ -127,7 +146,7 @@ def _normalize_title_patterns(config):
     return [re.compile(r"\b" + re.escape(t) + r"\.?\b", re.IGNORECASE) for t in sorted(terms) if t]
 
 
-def read_candidates(path_or_data):
+def read_candidates(path_or_data, *, extra_wrappers=()):
     if isinstance(path_or_data, (list, dict)):
         data = path_or_data
     else:
@@ -137,13 +156,19 @@ def read_candidates(path_or_data):
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            return [json.loads(line) for line in raw.splitlines() if line.strip()]
+            data = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        else:
+            if Path(path_or_data).suffix == ".jsonl" and isinstance(data, dict):
+                data = [data]
     if isinstance(data, dict):
-        for key in ("jobs", "candidates", "postings", "items", "needs_processing"):
-            if isinstance(data.get(key), list):
-                return data[key]
-        return []
-    return list(data)
+        wrappers = ("jobs", "candidates", "postings", "items", "needs_processing", *extra_wrappers)
+        keys = [key for key in wrappers if key in data]
+        if len(keys) != 1:
+            raise ValueError("Expected one candidate list under " + ", ".join(wrappers))
+        data = data[keys[0]]
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise ValueError("Expected a list of candidate objects")
+    return data
 
 
 def evaluate_candidate(candidate, *, employer_patterns, title_patterns, active_cooloffs=None, high_years_cutoff=5, us_only_scope=True):
@@ -170,6 +195,10 @@ def evaluate_candidate(candidate, *, employer_patterns, title_patterns, active_c
     for pat in NON_ENG_TITLE_PATTERNS:
         if title and pat.search(title):
             return False, "excluded_duties", f"Title matches non-target function: {title}"
+
+    if (title and not ENGINEERING_SIGNAL.search(title)
+            and any(p.search(title) for p in OCCUPATION_FILTERS)):
+        return False, "excluded_duties", f"Non-engineering occupation: {title}"
 
     if us_only_scope and location and NON_US_LOCATION_SIGNALS.search(location) and not US_LOCATION_SIGNALS.search(location):
         return False, "excluded_location", f"Location is outside US scope: {location}"

@@ -1,12 +1,14 @@
 """Offline protocol regression tests; NativeConnector is not a live pilot."""
 import copy
+import datetime as dt
 import json
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from job_search_ops import google_tracking as tracking, queue, sheets
+from job_search_ops import applied_cache as cache, google_tracking as tracking, operations as ops, queue, sheets
 from test_pipeline import NativeConnector, WORKBOOK, STAMP, packet, policies
 
 
@@ -233,6 +235,127 @@ class TrackingTests(unittest.TestCase):
             queue.pending(self.root)
         queue.atomic(wrong / "preferences-update.json", {"status": "applied"})
         self.assertEqual(queue.pending(self.root), [])
+
+
+class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cfg = {"instance_root": str(self.root), "_profile": {"role_policy": {"families": []}}}
+        self.today = dt.date(2026, 12, 11)
+        self.ledger = self.root / "applications.jsonl"
+        self.uuid = "12345678-1234-1234-1234-123456789abc"
+        self.ats = "https://jobs.ashbyhq.com/acme/" + self.uuid
+        self.linkedin = "https://www.linkedin.com/jobs/view/12345/"
+        self.job = dict(company="Acme", title="Software Engineer, Payment Operations", canonical_job_key="linkedin:12345",
+                        posting_url=self.linkedin, referral_available=False, application_evidence_status="unapplied_verified",
+                        first_seen="2026-11-01")
+
+    def sync(self, *rows):
+        self.ledger.write_text("\n".join(json.dumps(row) for row in rows))
+        return cache.sync_applied_from_ledger(self.root, self.ledger)
+
+    def test_preparation_alias_does_not_manufacture_application(self):
+        first = dict(company="Acme, Inc.", app_id="acme:12345", req_id="12345", status="filled_ready",
+                     url=self.ats.replace("/acme/", "/Acme/") + "/application?utm_source=board")
+        result = self.sync(first)
+        self.assertEqual(result["ledger_confirmed_ingested"], 0)
+        self.assertEqual(result["ledger_preparation_holds"], 1)
+        self.assertFalse(queue.read(self.root / "state/applied-history.json")["entries"])
+        other = dict(self.job, canonical_job_key="acme:other", posting_url=self.ats.replace("abc", "def"))
+        by_ats = dict(self.job, posting_url=self.ats, canonical_job_key="acme:role")
+        roles = [self.job, by_ats, other]
+        check = cache.check_applied(self.root, roles)
+        self.assertEqual(check["verified_applied_count"], 0)
+        self.assertEqual([p["match_kind"] for p in check["possible_prior_application"]], ["prior_preparation_review"] * 2)
+        self.assertEqual(check["unapplied"], [other])
+        from job_search_ops import report_helpers
+        kept, _, _ = report_helpers._filter_roles_for_brief(
+            self.root, [dict(by_ats, url=self.ats, job_key="acme:role")], as_of="2026-11-01")
+        self.assertTrue(kept[0]["prior_preparation"])
+        for text in report_helpers._format_role_item(kept[0]):
+            self.assertIn("[Prior preparation — review before opening]", text)
+            self.assertNotIn("check Gmail", text)
+        self.sync(first, dict(first, app_id="acme:" + self.uuid, req_id=self.uuid, url=self.ats, status="submitted_by_user"))
+        check = cache.check_applied(self.root, roles)
+        self.assertEqual(check["verified_applied_count"], 2)
+        self.assertEqual(check["unapplied"], [other])
+        self.assertIsNone(check["last_gmail_sync_at"])
+
+    def test_explicit_alias_and_split_match_urls(self):
+        cache.update_applied(self.root, [
+            dict(company="Acme", role=self.job["title"], url=self.ats, aliases=[dict(job_key="linkedin:12345", url=self.linkedin)]),
+            dict(company="Different", url="https://simplify.jobs/matches?viewMatch=1"),
+            dict(company="Different", url="https://example.com/jobs/7", status="filled_ready"),
+        ])
+        others = [dict(company="Different", url="https://simplify.jobs/matches?viewMatch=2"),
+                  dict(company="Different", url="https://example.com/jobs/7"),
+                  dict(self.job, canonical_job_key="acme:other", posting_url=self.ats.replace("abc", "def"))]
+        check = cache.check_applied(self.root, [self.job, *others])
+        self.assertEqual(check["verified_applied_count"], 1)
+        self.assertEqual(check["unapplied"], others)
+
+    def test_recheck_after_export_and_avoid_parallel_duplicates(self):
+        def plan(*roles):
+            return ops.reconcile(self.cfg, {j["canonical_job_key"]: j for j in roles},
+                                 {j["posting_url"] for j in roles}, "run", self.today, ())
+        other = dict(self.job, canonical_job_key="copy", posting_url=self.ats + "/application?utm_source=feed")
+        self.assertEqual(len(plan(dict(self.job, application_url=self.ats), other)["review"]), 1)
+        self.sync(dict(company="Acme", status="filled_ready", url=self.ats, linkedin_url=self.linkedin))
+        result = plan(self.job, other)
+        self.assertEqual(result["review"], [])
+        self.assertCountEqual(result["held"], ["linkedin:12345", "copy"])
+
+    def test_tracker_aliases_bind_even_before_application_status_changes(self):
+        from job_search_ops import local_excel, setup
+        cfg = dict(self.cfg, tracker={"path": "fixture"})
+        profile = {"trackers": {"jobs": {"workbook_id": "test"}}}
+        aliases = {"aliases": {"linkedin:12345": "acme:canonical"},
+                   "alias_urls": {self.ats: "acme:canonical", self.linkedin: "acme:canonical"}}
+        row = {"Job Key": "acme:canonical", "Company": "Acme", "Application Status": "New",
+               "Title": self.job["title"], "Job Link": self.ats}
+        with patch.object(setup, "runtime_profile", return_value=profile), \
+             patch.object(sheets, "role_state", return_value=aliases), \
+             patch.object(local_excel, "inspect_workbook") as inspect:
+            inspect.return_value.rows.return_value = [(6, row)]
+            cache.sync_applied_from_workbook(cfg)
+            self.sync(dict(company="Acme", status="filled_ready", direct_apply_url=self.ats + "/application"))
+            self.assertEqual(cache.check_applied(self.root, [self.job])["possible_prior_count"], 1)
+            row["Application Status"] = "Applied"
+            cache.sync_applied_from_workbook(cfg)
+            self.assertEqual(cache.check_applied(self.root, [self.job])["verified_applied_count"], 1)
+
+    def test_only_exact_application_destinations_are_indexed(self):
+        self.assertEqual(cache.identity_keys(dict(direct_apply_url="https://example.org/jobs")), set())
+        self.assertEqual(cache.identity_keys(dict(direct_apply_url="https://")), set())
+        self.assertEqual(cache.identity_keys(dict(direct_apply_url="not a link")), set())
+        self.sync(dict(company="Acme", status="filled_ready", url="https://job-boards.greenhouse.io/acme/jobs/12345"))
+        self.assertEqual(cache.check_applied(self.root, [self.job])["unapplied"], [self.job])
+        linked = dict(self.job, direct_apply_url="https://job-boards.greenhouse.io/acme/jobs/12345")
+        self.assertEqual(cache.check_applied(self.root, [linked])["possible_prior_count"], 1)
+
+    def test_ledger_retains_observed_alias_after_latest_submission_event(self):
+        first = dict(company="Acme", app_id="acme:1", status="filled_ready", url=self.linkedin)
+        self.sync(first, dict(first, status="submitted_by_user", url=self.ats))
+        self.assertEqual(cache.check_applied(self.root, [self.job])["verified_applied_count"], 1)
+
+    def test_soft_holds_survive_unknown_and_require_evidence(self):
+        url = self.linkedin
+        path = self.root / "state/freshness.json"
+        def observe(status, **overrides):
+            obs = dict(url=url, evidence_url=url, status=status, evidence="Reviewed source")
+            ops.freshness(self.cfg, self.today, [dict(obs, **overrides)])
+            return queue.read(path)[url]["status"]
+        with patch.object(ops, "inventory", return_value={"key": self.job}):
+            for status in ("review", "mismatch"):
+                self.assertRaises(queue.ProtocolError, observe, status, evidence="")
+                self.assertEqual(observe(status), status)
+                self.assertEqual(observe("unknown"), status)
+                self.assertRaises(queue.ProtocolError, observe, "closed")
+                self.assertEqual(observe("live"), "live")
+            self.assertEqual(observe("review"), "review")
+            self.assertEqual(observe("closed", confirmed_employer_closure=True), "closed")
 
 
 if __name__ == "__main__":

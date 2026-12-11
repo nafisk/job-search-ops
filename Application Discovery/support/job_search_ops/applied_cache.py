@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from . import queue as q
 from .config import load_config
@@ -36,6 +37,10 @@ CONFIRMED_LEDGER_STATES = frozenset({
 })
 EXCLUDED_LEDGER_STATES = frozenset({"skip", "skipped", "skipped_ineligible", "closed"})
 ALL_TERMINAL_STATES = CONFIRMED_LEDGER_STATES | EXCLUDED_LEDGER_STATES
+PREPARATION_STATES = frozenset({
+    "filled_ready", "prepared", "ready_for_review", "open_for_user", "needs_restore",
+    "submission_unknown", "applied_assumed_closed_tab", "closed_tab_assumed",
+})
 
 
 def norm_company(name):
@@ -52,37 +57,56 @@ def norm_role_phrase(title):
     return " ".join(sorted(norm_role_tokens(title)))
 
 
-def _url_variants(u):
-    variants = []
-    if not u:
-        return variants
-    variants.append(u)
-    if "ashbyhq.com/" in u and u.endswith("/application"):
-        variants.append(u[:-len("/application")])
-    elif "lever.co/" in u and u.endswith("/apply"):
-        variants.append(u[:-len("/apply")])
-    return variants
+def _destination(raw):
+    """Strip tracking, preserving role identity and the case of unrelated paths."""
+    try:
+        parts = urlsplit(q.url(raw))
+    except (q.ProtocolError, ValueError):
+        return ""
+    if parts.hostname in {"simplify.jobs", "www.simplify.jobs"} and parts.path.rstrip("/") == "/matches":
+        # Legacy URL normalization discarded viewMatch. Never bind a whole inbox of matches.
+        ids = parse_qs(parts.query).get("viewMatch", [])
+        return ("https://simplify.jobs/matches?viewMatch=" + ids[0]
+                if len(ids) == 1 and re.fullmatch(r"[\w-]+", ids[0]) else "")
+    url = normalize_url(raw)
+    if not urlsplit(url).query and parts.path.rstrip("/").lower() in {"", "/careers", "/jobs", "/apply", "/application"}:
+        return ""
+    if "linkedin.com/jobs/view/" in url and parts.hostname not in {"www.linkedin.com", "linkedin.com"}:
+        return ""
+    if parts.hostname == "jobs.ashbyhq.com" and re.fullmatch(
+        r"/[^/]+/[0-9a-fA-F-]{36}(?:/application)?/?", parts.path
+    ):
+        return url.removesuffix("/application").lower()
+    if parts.hostname in {"jobs.lever.co", "jobs.eu.lever.co"}:
+        return url.removesuffix("/apply")
+    return url
+
+
+def _url_variants(raw):
+    """Brief deduplication uses the same posting destination as the ledger."""
+    destination = _destination(raw)
+    return [destination] if destination else []
 
 
 def _extract_urls(rec):
-    urls = []
-    for field in ("url", "canonical_url", "job_url", "application_url", "linkedin_url", "posting_url"):
-        u = normalize_url(rec.get(field) or "")
-        for v in _url_variants(u):
-            if v and v not in urls:
-                urls.append(v)
-    for extra in (rec.get("aliases") or rec.get("alias_urls") or ()):
-        if isinstance(extra, str) and extra.startswith("http"):
-            u = normalize_url(extra)
-            for v in _url_variants(u):
-                if v and v not in urls:
-                    urls.append(v)
-    return urls
+    raw = [rec.get(f) for f in ("url", "canonical_url", "job_url", "application_url",
+                                "direct_apply_url", "linkedin_url", "posting_url")]
+    for field in ("aliases", "alias_urls", "urls"):
+        aliases = rec.get(field) or ()
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        raw.extend(a.get("url") if isinstance(a, dict) else a for a in aliases)
+    return list(dict.fromkeys(url for val in raw if (url := _destination(val))))
 
 
 def _extract_ids(rec, urls):
-    ids = []
-    for field in ("posting_id", "source_job_id", "requisition_id", "req_id", "job_key"):
+    ids = list(rec.get("ids") or ())
+    for alias in rec.get("aliases") or ():
+        if isinstance(alias, dict) and alias.get("job_key"):
+            ids.append(alias["job_key"])
+        elif isinstance(alias, str) and re.fullmatch(r"[\w.-]+:[\w.:-]+", alias):
+            ids.append(alias)
+    for field in ("posting_id", "source_job_id", "requisition_id", "req_id", "job_key", "canonical_job_key"):
         val = str(rec.get(field) or "").strip()
         if val and val not in ids:
             ids.append(val)
@@ -119,7 +143,8 @@ def _load(base):
     return data
 
 
-def update_applied(root, records_input, *, gmail_sync_at=None, mailbox_wide_sync_at=None, targeted_check_at=None):
+def update_applied(root, records_input, *, gmail_sync_at=None, mailbox_wide_sync_at=None, targeted_check_at=None,
+                   workbook_aliases=None, ledger_holds=None):
     """Add or update confirmed applied records.
 
     Only `mailbox_wide_sync_at` (or legacy `gmail_sync_at`) advances `last_gmail_sync_at`.
@@ -130,11 +155,16 @@ def update_applied(root, records_input, *, gmail_sync_at=None, mailbox_wide_sync
     now_iso = q.now()
     with q.locked(root) as base:
         store = _load(base)
+        if workbook_aliases is not None:
+            store["workbook_aliases"] = workbook_aliases
+        if ledger_holds is not None:
+            store.setdefault("preparation_holds", {}).update(ledger_holds)
         entries = store["entries"]
         added = 0
         for rec in records:
             # Guard against blindly ingesting draft/hold/unknown records from a raw ledger
-            raw_state = str(rec.get("state") or rec.get("application_state") or "").strip().lower()
+            raw_state = str(rec.get("state") or rec.get("application_state") or rec.get("status")
+                            or rec.get("submission_status") or "").strip().lower()
             if raw_state and raw_state not in ALL_TERMINAL_STATES:
                 continue
             company = str(rec.get("company") or "").strip()
@@ -187,12 +217,22 @@ def update_applied(root, records_input, *, gmail_sync_at=None, mailbox_wide_sync
 
 
 def sync_applied_from_workbook(config_path_or_obj):
-    from . import local_excel, setup
+    from . import local_excel, setup, sheets
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
     wb_id = setup.runtime_profile(config)["trackers"]["jobs"]["workbook_id"]
     snap = local_excel.inspect_workbook(config["tracker"]["path"], wb_id)
+    roles = sheets.role_state(config["instance_root"], wb_id)
+    aliases = {}
+    for field, target in (("aliases", "ids"), ("alias_urls", "urls")):
+        for alias, key in roles[field].items():
+            aliases.setdefault(key, {"ids": [], "urls": []})[target].append(alias)
+    bindings = []
     records = []
     for row_num, row in snap.rows("Jobs"):
+        key = str(row.get("Job Key") or "").strip()
+        if key in aliases:
+            binding = {"job_key": key, "company": row.get("Company"), **aliases[key]}
+            bindings.append(sorted(identity_keys(binding)))
         status = str(row.get("Application Status") or "").strip().casefold()
         if status in APPLIED_STATUSES:
             record_kind = "applied"
@@ -208,13 +248,13 @@ def sync_applied_from_workbook(config_path_or_obj):
             "company": str(row.get("Company") or "").strip(),
             "role": str(row.get("Title") or "").strip(),
             "url": url_val,
-            "job_key": str(row.get("Job Key") or "").strip(),
+            "job_key": key,
             "posting_id": li_m.group(1) if li_m else "",
             "record_kind": record_kind,
             "source": "workbook",
             "evidence_ref": f"Job Tracker.xlsx:Jobs!row{row_num + 1} ({row.get('Application Status')})",
         })
-    result = update_applied(config["instance_root"], records)
+    result = update_applied(config["instance_root"], records, workbook_aliases=bindings)
     result["workbook_applied_rows"] = len(records)
     return result
 
@@ -222,7 +262,7 @@ def sync_applied_from_workbook(config_path_or_obj):
 def sync_applied_from_ledger(root, ledger_path):
     """Safely ingest ONLY terminal outcomes from JSON ledgers or append-only JSONL logs.
 
-    Drafts, referral holds, screened, filled_ready, pending, and closed-tab/unknown outcomes are excluded.
+    Unconfirmed preparations are stored separately as review holds, never as applications.
     """
     path = Path(ledger_path)
     if not path.exists():
@@ -245,6 +285,12 @@ def sync_applied_from_ledger(root, ledger_path):
                 or (urls[-1] if urls else "")
                 or (f"{comp_n}::{pid}" if comp_n and pid else f"{comp_n}::{norm_role_phrase(rec.get('role') or rec.get('title') or '')}" or f"row:{idx}")
             )
+            prior = latest_by_key.get(dedup_key)
+            if prior and comp_n and comp_n == norm_company(prior.get("company")):
+                # The terminal event can contain only the employer destination, even
+                # when the original preparation captured a LinkedIn alias as well.
+                rec["urls"] = list(dict.fromkeys(_extract_urls(rec) + _extract_urls(prior)))
+                rec["ids"] = list(dict.fromkeys(_extract_ids(rec, []) + _extract_ids(prior, [])))
             latest_by_key[dedup_key] = rec
         items = list(latest_by_key.values())
     else:
@@ -253,6 +299,7 @@ def sync_applied_from_ledger(root, ledger_path):
         if isinstance(items, dict):
             items = list(items.values())
     confirmed = []
+    holds = []
     skipped = 0
     for rec in items if isinstance(items, list) else []:
         if not isinstance(rec, dict):
@@ -260,6 +307,10 @@ def sync_applied_from_ledger(root, ledger_path):
         state = str(rec.get("state") or rec.get("status") or rec.get("submission_status") or "").strip().lower()
         # Require explicit terminal outcome; never treat prepared/draft/hold/assumed as applied/skipped
         if state not in ALL_TERMINAL_STATES:
+            if state in PREPARATION_STATES:
+                keys = identity_keys(rec)
+                if keys:
+                    holds.append(sorted(keys))
             skipped += 1
             continue
         record_kind = "skipped" if state in EXCLUDED_LEDGER_STATES else "applied"
@@ -271,13 +322,15 @@ def sync_applied_from_ledger(root, ledger_path):
             "url": rec.get("canonical_url") or rec.get("job_url") or rec.get("url") or "",
             "application_url": rec.get("application_url") or "",
             "linkedin_url": rec.get("linkedin_url") or "",
-            "aliases": rec.get("aliases") or [],
+            "urls": _extract_urls(rec),
+            "ids": _extract_ids(rec, []),
             "record_kind": record_kind,
             "source": "application_ledger",
             "evidence_ref": f"{path.name}:{rec.get('job_key') or rec.get('app_id') or rec.get('requisition_id') or rec.get('req_id') or state}",
             "applied_at": rec.get("submitted_at") or rec.get("confirmed_at") or rec.get("updated_at") or rec.get("ts") or "",
         })
-    res = update_applied(root, confirmed)
+    res = update_applied(root, confirmed, ledger_holds={path.name: holds})
+    res["ledger_preparation_holds"] = len(holds)
     res["ledger_confirmed_ingested"] = len(confirmed)
     res["ledger_skipped_non_confirmed"] = skipped
     return res
@@ -288,16 +341,56 @@ def _scoped_id_keys(comp_n, rec_ids, urls):
     keys = set()
     for val in rec_ids:
         v = str(val or "").strip()
-        if not v:
+        if not v or v.startswith("__brief_"):
             continue
         if v.startswith("linkedin:") or ":" in v:
             keys.add(v.lower())
         if comp_n:
-            keys.add(f"{comp_n}::{v.lower()}")
-        # LinkedIn numeric IDs are globally unique only when URL is a LinkedIn job view
-        if v.isdigit() and any("linkedin.com/jobs/view/" in u for u in urls):
-            keys.add(f"linkedin:{v}")
+            # Do not let a Greenhouse ID also impersonate an equal LinkedIn number.
+            gh = v.isdigit() and any(re.search(r"(?:greenhouse\.io/[^/]+/jobs/|[?&]gh_jid=)" + v + r"(?:\D|$)", u)
+                                     for u in urls)
+            keys.add(f"{comp_n}::{'gh:' if gh else ''}{v.lower()}")
     return keys
+
+
+def identity_keys(rec):
+    """Exact posting identifiers only. Employer or title alone is never a preparation key."""
+    urls = _extract_urls(rec)
+    ids = _extract_ids(rec, urls)
+    return set(urls) | _scoped_id_keys(norm_company(rec.get("company")), ids, urls)
+
+
+class PreparationIndex:
+    """Join exact tracker and ledger aliases while keeping unconfirmed forms out of applied entries."""
+    def __init__(self, store):
+        self.groups = {}
+        self.holds = set()
+        self.confirmed = {}
+        for keys in store.get("workbook_aliases", ()):
+            self.bind(keys)
+        for rows in store.get("preparation_holds", {}).values():
+            for keys in rows:
+                self.bind(keys)
+                self.holds.update(keys)
+        for entry in store["entries"].values():
+            keys = identity_keys(entry)
+            self.bind(keys)
+            self.confirmed.update(dict.fromkeys(keys, entry))
+
+    def bind(self, keys):
+        group = set(keys)
+        for key in keys:
+            group.update(self.groups.get(key, ()))
+        for key in group:
+            self.groups[key] = group
+
+    def expand(self, keys):
+        return set().union(*(self.groups.get(k, {k}) for k in keys))
+
+
+def preparation_index(base):
+    """Caller holds the installation lock so a refresh cannot race a queue decision."""
+    return PreparationIndex(_load(base))
 
 
 def _is_specific_title_match(cand_tokens, entry_tokens):
@@ -331,17 +424,10 @@ def check_applied(root, candidates_input):
         last_sync = store.get("last_gmail_sync_at")
         last_targeted = store.get("last_targeted_check_at")
 
-    by_scoped_id = {}
-    by_url = {}
+    index = PreparationIndex(store)
     by_company = {}
     for e in entries:
         comp_n = e.get("company_norm") or norm_company(e.get("company") or "")
-        e_urls = list(dict.fromkeys([u for u in ([e.get("url")] + list(e.get("urls") or [])) if u]))
-        e_ids = list(dict.fromkeys([i for i in ([e.get("posting_id")] + list(e.get("ids") or [])) if i]))
-        for u in e_urls:
-            by_url[u] = e
-        for sk in _scoped_id_keys(comp_n, e_ids, e_urls):
-            by_scoped_id[sk] = e
         if comp_n:
             by_company.setdefault(comp_n, []).append(e)
 
@@ -352,21 +438,16 @@ def check_applied(root, candidates_input):
     for item in candidates:
         comp_n = norm_company(item.get("company") or "")
         cand_urls = _extract_urls(item)
-        cand_ids = _extract_ids(item, cand_urls)
-        cand_scoped = _scoped_id_keys(comp_n, cand_ids, cand_urls)
+        keys = index.expand(identity_keys(item))
         cand_tokens = norm_role_tokens(item.get("title") or "")
 
-        matched = None
-        match_kind = None
-        for sk in cand_scoped:
-            if sk in by_scoped_id:
-                matched, match_kind = by_scoped_id[sk], "exact_scoped_id"
-                break
-        if not matched:
-            for u in cand_urls:
-                if u in by_url:
-                    matched, match_kind = by_url[u], "exact_url"
-                    break
+        exact = sorted(keys.intersection(index.confirmed))
+        matched = index.confirmed[exact[0]] if exact else None
+        match_kind = "exact_url" if exact and exact[0].startswith("http") else "exact_scoped_id"
+        if not matched and keys.intersection(index.holds):
+            possible_prior.append({"candidate": item, "match_kind": "prior_preparation_review",
+                                   "matched_role": "", "evidence_ref": "ledger:preparation", "source": "application_ledger"})
+            continue
         if not matched and comp_n and comp_n in by_company:
             company_hits = by_company[comp_n]
             ambiguous_hit = None
@@ -376,7 +457,7 @@ def check_applied(root, candidates_input):
                 e_pid = str(e.get("posting_id") or "").strip()
                 c_pid = str(item.get("source_job_id") or item.get("posting_id") or "").strip()
                 # If both have non-empty posting IDs and they differ, they are distinct requisitions!
-                if e_pid and c_pid and e_pid != c_pid:
+                if (e_pid and c_pid and e_pid != c_pid) or (cand_urls and _extract_urls(e)):
                     continue
                 if not e_tokens:
                     if ambiguous_hit is None and e.get("record_kind", "applied") != "skipped":

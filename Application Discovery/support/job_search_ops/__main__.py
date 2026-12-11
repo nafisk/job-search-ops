@@ -111,6 +111,7 @@ def parser():
     p = command("run-status", "Record private stage results for one scheduled attempt", ("root","source","run-id","slot"))
     p.add_argument("--stage", action="append", default=[])
     p.add_argument("--finish", action="store_true")
+    command("daily-inputs", "Verify previous evening and morning collector evidence without consuming it", ("config", "as-of"))
     command("ops-dashboard", "Refresh private HTML and local source analytics", ("config","as-of"))
     p = command("prep-plan", "Reconcile the preparation review queue", ("config","run-id","as-of"))
     p.add_argument("--decisions")
@@ -119,6 +120,7 @@ def parser():
     p.add_argument("--limit", type=int, default=20)
     command("metrics-log", "Append one run health record to evidence/metrics.jsonl", ("root", "entry"))
     p = command("ats-diff", "Concurrently fetch public ATS JSON boards and emit only new pre-filtered postings", ("config", "sources"))
+    p.add_argument("--run-id", help="Stable recovery ID for this board snapshot and lane")
     p.add_argument("--lane", choices=("all", "fast", "paced"), default="all")
     p.add_argument("--cache-minutes", type=int, default=0)
     p.add_argument("--no-snapshot-update", action="store_true")
@@ -200,6 +202,9 @@ def run_command(args):
         from .preferences import apply_preferences
         return apply_preferences(args.config, read_json(args.plan), args.expected_digest), 0
     config = load_config(args.config) if hasattr(args, "config") else None
+    if name == "daily-inputs":
+        from .daily import inputs
+        return inputs(config, args.as_of), 0
     if name == "run-status":
         from .operations import record
         return record(args.root, args.source, args.run_id, args.slot, args.stage, args.finish), 0
@@ -307,7 +312,8 @@ def run_command(args):
                                               run_prefilter=not args.no_prefilter,
                                               snapshot_file=args.snapshot_file,
                                               health_file=args.health_file,
-                                              max_pages=args.max_pages, lane=args.lane, cache_minutes=args.cache_minutes)
+                                              max_pages=args.max_pages, lane=args.lane, cache_minutes=args.cache_minutes,
+                                              run_id=args.run_id)
         else: raise ConfigError("command: unsupported setup operation")
         return result, 0
     if name == "discovery-export-merge-status":

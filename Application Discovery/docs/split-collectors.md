@@ -6,6 +6,13 @@ Independent staged collectors (for example, 4:00 a.m. Top Tech Careers and 5:00 
 
 ## Shared Optimization Caches (`<instance_root>/state/`)
 
+Use the read-only `daily-inputs` check in [scheduled operations](scheduled.md) to verify both LinkedIn slots and the morning careers handoff before merging. Keep the original collector evidence immutable. Distinguish postings across feeds by ID and preserve all source sightings.
+
+Each LinkedIn handoff must bind the path and SHA-256 of regular.json and premium.json under the run's linkedin evidence folder. Record feed, total_card_sightings, and ordered pages with page, active_page, count and cards containing id or source_job_id. Verify the active page in the browser. Short feeds need end_evidence. Never treat a Viewed badge as identity or evidence of a decision.
+
+Write decision batches as a list or an object with an entries list. Each item needs decision, job identity and evidence per the cache contract. Reconcile input_count with the submitted count and updated plus skipped_cooloff. Resolve any discrepancy before declaring the cache current. Keep inaccessible details on the recovery list.
+
+
 - `seen-postings-cache.json` (`seen-cache-check` / `seen-cache-update` / `seen-cache-seed-workbook`) — skips already-evaluated postings under the active policy version.
 - `applied-history.json` (`applied-cache-check` / `applied-cache-update` / `applied-cache-sync-workbook` / `applied-cache-sync-ledger`) — suppresses already-applied and user-skipped roles across workbook, mail receipts, and application ledgers.
 - `company-cooloffs.json` (`cooloff-list` / `cooloff-set` / `cooloff-remove` / `cooloff-toggle` / `cooloff-newly-expired` / `cooloff-ack-expired`) — enforces post-rejection waiting periods automatically and announces when a cooloff ends.

@@ -6,7 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from . import queue as q, setup, config as settings
+from . import applied_cache, queue as q, setup, config as settings
 from .report_helpers import AI_BACKEND_BOOST, current_inventory
 
 STAGES = {
@@ -154,6 +154,14 @@ def reconcile(config, jobs, new, run_id, today, decisions):
             if records[key]["state"] == "filled_ready" and reason != "filled_ready":
                 raise q.ProtocolError("Cannot automatically reopen filled application")
             records[key].update(state=reason, updated=q.now())
+        # Recheck after export. Another run may have prepared or submitted the same
+        # destination through a different board or LinkedIn URL in the meantime.
+        index = applied_cache.preparation_index(base)
+        reserved = index.holds | set(index.confirmed)
+        for key, item in records.items():
+            if item["state"] == "filled_ready":
+                reserved.update(item.get("identities", ()))
+                reserved.update(applied_cache.identity_keys(dict(job_key=key, url=item["url"])))
         pending = []
         for key, item in records.items():
             j = jobs.get(key)
@@ -162,6 +170,12 @@ def reconcile(config, jobs, new, run_id, today, decisions):
                     item.update(state="hold", updated=q.now())
                 continue
             if item["state"] in {"review", "overflow"}:
+                keys = index.expand(applied_cache.identity_keys(j))
+                if keys & reserved:
+                    item.update(state="hold", updated=q.now())
+                    continue
+                item["identities"] = sorted(keys)
+                reserved.update(keys)
                 pending.append(dict(j, priority=score(j, today, config["_profile"]["role_policy"]["families"]),
                                     overflow=item["state"] == "overflow"))
         q.atomic(path, records)
@@ -182,13 +196,14 @@ def freshness(config, today, observations=(), limit=20):
         for obs in observations:
             url = q.url(obs.get("url"))
             status = obs.get("status")
-            if status not in {"live", "closed", "unknown"} or url not in {j["posting_url"] for j in jobs.values()} | set(checks):
+            if status not in {"live", "closed", "unknown", "mismatch", "review"} or url not in {j["posting_url"] for j in jobs.values()} | set(checks):
                 raise q.ProtocolError("Unknown role or freshness status")
             q.url(obs.get("evidence_url"))
             q.text(obs.get("evidence"), "evidence", 500)
             if status == "closed" and obs.get("confirmed_employer_closure") is not True:
                 raise q.ProtocolError("Closure requires verified employer evidence")
-            if checks.get(url, {}).get("status") == "closed" and status == "unknown":
+            prior = checks.get(url, {}).get("status")
+            if prior in {"closed", "mismatch", "review"} and status not in {"live", "closed"}:
                 continue
             checks[url] = {"checked": today.isoformat(), "status": status,
                            "evidence_url": obs["evidence_url"], "evidence": obs["evidence"]}
@@ -200,6 +215,6 @@ def freshness(config, today, observations=(), limit=20):
             last = checks.get(url, {})
             age = today - (date_of(j["first_seen"]) or dt.date.min)
             since = today - (date_of(last.get("checked")) or dt.date.min)
-            if age.days >= 14 and since.days >= 7 and last.get("status") != "closed":
+            if age.days >= 14 and since.days >= 7 and last.get("status") not in {"closed", "mismatch", "review"}:
                 due.append((last.get("checked", ""), url))
         return {"due": len(due), "review": [v for _, v in sorted(due)[:max(0, min(100, limit))]]}

@@ -29,7 +29,7 @@ DEFAULT_TTL_DAYS = 14
 IDENTITY_QUERY_KEYS = frozenset({
     "gh_jid", "jid", "jobid", "job_id", "id", "req", "reqid", "req_id",
     "requisitionid", "requisition_id", "position", "position_id", "p", "jk",
-    "posting_id", "role_id", "vacancy_id", "job",
+    "posting_id", "role_id", "vacancy_id", "job", "viewmatch",
 })
 
 
@@ -171,7 +171,7 @@ def check_seen(root, candidates_input, *, policy_version=None):
 
 
 def update_seen(root, updates_input, *, policy_version=None, default_ttl_days=DEFAULT_TTL_DAYS):
-    updates = read_candidates(updates_input)
+    updates = read_candidates(updates_input, extra_wrappers=("entries",))
     now_iso = q.now()
     with q.locked(root) as base:
         if policy_version is None and (base / "approved-policies.json").exists():
@@ -182,14 +182,14 @@ def update_seen(root, updates_input, *, policy_version=None, default_ttl_days=DE
         entries = cache["entries"]
         url_index = cache["url_index"]
         updated = 0
-        for item in updates:
+        for index, item in enumerate(updates, 1):
+            decision = q.text(item.get("decision"), f"seen update {index} decision").strip()
+            if decision == "company_cooloff":
+                continue
             keys = candidate_keys(item)
             if not keys:
-                continue
+                raise q.ProtocolError(f"Missing job identity in seen update {index}")
             primary = keys[0]
-            decision = str(item.get("decision") or "").strip()
-            if not decision or decision == "company_cooloff":
-                continue
             prior = entries.get(primary, {})
             # Never downgrade a permanent qualified_saved or already_applied entry to a soft exclusion
             if prior.get("decision") in PERMANENT_DECISIONS and decision not in PERMANENT_DECISIONS:
@@ -220,7 +220,8 @@ def update_seen(root, updates_input, *, policy_version=None, default_ttl_days=DE
         cache["updated_at"] = now_iso
         q.atomic(base / CACHE_FILENAME, cache)
         total_entries = len(entries)
-    return {"schema_version": 1, "updated": updated, "total_entries": total_entries}
+    return {"schema_version": 1, "input_count": len(updates), "updated": updated,
+            "skipped_cooloff": len(updates) - updated, "total_entries": total_entries}
 
 
 def remove_seen(root, keys):
