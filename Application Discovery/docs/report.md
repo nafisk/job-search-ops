@@ -13,10 +13,18 @@ Run the CLI from `Application Discovery/support/`. Pass the private directory co
    ```
 
 2. **Use the saved public job pages.** Reopen the tracker and take the exact role-specific destination from **Jobs → Job Link**. Verify that it opens the human-facing posting for that role and matches the saved receipt. Keep API routes, JSON, board listings and supporting URLs in source evidence. Choose the public canonical URL before [enqueueing](handoffs.md#2-enqueue-a-source-normalized-packet) so it survives deduplication and readback.
-3. **Build the public snapshot and compact body.** Start discovery reports with **Filters:** and short bullets in plain language. Summarize the applicable role and level policy, location and residency rules, required experience and tracker admission, and any source-specific constraint such as a Blind rating threshold. Derive the words from that run's installed policies. Group saved jobs under **Gmail alerts**, **Blind company research**, **LinkedIn Jobs**, **Top Tech Careers** (Top 500) or **Referral portals**. Skip empty groups. List each role once as company, middle dot and linked title. Add `[Referral available]` only after the tracker verifies **Available**. Label relistings and material changes when reported. Keep counts, coverage, attempts and elapsed time in private evidence. Surface actionable failures or decisions separately.
+3. **Build the public snapshot and compact body.** Start discovery reports with **Filters:** and short bullets in plain language. Summarize the applicable role and level policy, location and residency rules, required experience and tracker admission, and any source-specific constraint such as a Blind rating threshold. Derive the words from that run's installed policies. Group saved jobs under **Gmail alerts**, **Blind company research**, **LinkedIn Jobs**, **Top Tech Careers** (Top 500) or **Referral portals**. Skip empty groups. List each role once as company, middle dot and linked title. Add `[Referral available]` only after the tracker verifies **Available**. Label relistings and material changes when reported. Keep detailed counts, coverage, attempts and elapsed time in private evidence. Use only the compact scorecard below for morning status.
 4. **Keep selected updates.** Copy the frozen `tracking_summary` and `referral_summary` to `tracking_updates` and `referral_updates` in the snapshot. Render their company, title, exact URL and safe change label when present. Keep contact names, handles, raw messages, transcripts, private paths and IDs, résumé answers, tokens and internal notes out of the public snapshot and email. Include interview actions only for selected tracking sources.
 
 For rendered briefs, follow the [row verification procedure](scheduled.md#verify-the-frozen-brief). Include the private key and flags in the readback file. Local Excel morning preparation also requires the reopened workbook digest.
+
+## Daily Standup
+
+For a single morning report, add `--standup` to [render-brief](scheduled.md#verify-the-frozen-brief). This places two lines below the links in chat, plain text and HTML. The first shows the date, displayed new roles, staged intake when known and displayed backlog. The second summarizes alerts and the verified evening queue. Use `--include-backlog` to include earlier roles from the local tracker. The helper uses fixed labels and counts. Free-form operational notes remain chat-only.
+
+The public snapshot stores both lines. `verify-brief` checks them against the displayed rows and all three frozen files using the original render hashes. It does not refresh telemetry. Re-render and verify again if anything changes before recording intent. The dashboard previews the verified lines when available. Without `--standup`, the existing report format is unchanged.
+
+Send the frozen report once per selected channel. This option grants no sending permission and creates no follow-up message.
 
 ## Freeze and deliver
 

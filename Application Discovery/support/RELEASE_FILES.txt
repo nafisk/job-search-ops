@@ -63,6 +63,7 @@ Application Discovery/support/job_search_ops/doctor.py
 Application Discovery/support/job_search_ops/google_tracking.py
 Application Discovery/support/job_search_ops/host_evidence.py
 Application Discovery/support/job_search_ops/local_excel.py
+Application Discovery/support/job_search_ops/monitor.py
 Application Discovery/support/job_search_ops/operations.py
 Application Discovery/support/job_search_ops/preferences.py
 Application Discovery/support/job_search_ops/prefilter.py
@@ -82,6 +83,7 @@ Application Discovery/support/tests/test_daily.py
 Application Discovery/support/tests/test_execution_gates.py
 Application Discovery/support/tests/test_local_excel.py
 Application Discovery/support/tests/test_native_bridge.py
+Application Discovery/support/tests/test_monitor.py
 Application Discovery/support/tests/test_operations.py
 Application Discovery/support/tests/test_optimizations.py
 Application Discovery/support/tests/test_pipeline.py

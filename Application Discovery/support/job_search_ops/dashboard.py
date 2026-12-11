@@ -3,14 +3,15 @@ from __future__ import annotations
 import collections
 import datetime as dt
 from html import escape
-import json
 import os
 from pathlib import Path
 import tempfile
 
 from . import local_excel, queue as q, setup, sheets
 from .operations import date_of, ordered_stages, score, SYMBOL
-from .report_helpers import SOURCE_LABEL
+from .config import no_symlink
+from . import monitor
+from .monitor import history, gaps
 
 
 def analytics(root, snap, today):
@@ -58,79 +59,177 @@ def analytics(root, snap, today):
     return funnel, sorted(changes, key=lambda v: (v[2]-v[1], v[0]))
 
 
-def history(root):
-    runs = {}
-    metrics = root / "evidence/metrics.jsonl"
-    if metrics.exists():
-        for line in metrics.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                # A damaged legacy line must not hide current stage reports.
-                runs["damaged-log"] = dict(source="metrics log", slot="Unreadable entry",
-                                            status="failed", stages={}, started="")
-                continue
-            key = entry.get("run_id")
-            if not key:
-                continue
-            status = entry.get("status") or entry.get("outcome")
-            result = {"complete": "ok", "complete_with_exceptions": "partial"}.get(status, status or "unknown")
-            if result == "ok" and (entry.get("gmail_coverage_gap") or entry.get("gmail_gap") or entry.get("gmail_status") == "unavailable"):
-                result = "partial"
-            runs[key] = dict(run_id=key, source=entry.get("source") or key.split("-")[0],
-                             slot=entry.get("slot_key") or entry.get("recorded_at", "")[:16],
-                             status=result, stages={}, started=entry.get("recorded_at", ""))
-    for path in (root / "state/run-health").glob("*.json"):
-        run = q.read(path)
-        runs[run["run_id"]] = run
-    return sorted(runs.values(), key=lambda r: r["started"], reverse=True)
-
-
-def gaps(root, runs):
-    """Detect missing or abandoned attempts at the next dashboard refresh."""
-    plan = root / "monitor-slots.json"
-    if not plan.exists():
-        return []
-    from zoneinfo import ZoneInfo
-    slots = q.read(plan)
-    now = dt.datetime.now(ZoneInfo(slots["timezone"]))
-    since = q.timestamp(slots["effective_at"])
-    missing = []
-    for offset in range(7):
-        day = now.date() - dt.timedelta(days=offset)
-        for hhmm, source in slots["slots"].items():
-            slot = f"{day}-{hhmm}"
-            due = dt.datetime.strptime(slot, "%Y-%m-%d-%H%M").replace(tzinfo=now.tzinfo)
-            if due < since or now < due + dt.timedelta(minutes=45):
-                continue
-            matches = [r for r in runs if r["slot"] == slot and r["source"] == source]
-            if not matches or matches[0]["status"] == "running":
-                missing.append(f"{slot} · {source}")
-    return missing
-
-
 STYLE = """
-*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;margin:0;color:#172f39;background:#f4f6f5}
-main{max-width:1080px;margin:auto;padding:32px 22px 70px}header{background:#123641;color:#fff;border-radius:20px;padding:28px 32px}
-h1{font-size:clamp(25px,4vw,35px);line-height:1.2;letter-spacing:-.04em;margin:8px 0}
-h2{font-size:20px;letter-spacing:-.03em;margin:0 0 12px}
-h3{font-size:15px;margin:18px 0 4px}p{margin:8px 0;color:#516673;font-size:14px}
-header p{color:#cfdfdf}small{font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
-header small{color:#8ee4cc}section{background:white;margin-top:16px;padding:22px;border-radius:16px;border:1px solid #dce4e3}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
-td,th{border-bottom:1px solid #e5eeed;text-align:right;padding:10px 7px}th{color:#526975;font-size:13px}
-td:first-child,th:first-child{text-align:left}tr:last-child td{border:0}
-a{color:#066453;text-decoration-thickness:1px;text-underline-offset:3px}
-.strip{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}.chip{background:#eff3f5;border-radius:7px;padding:6px 9px;font-size:13px;font-weight:550}
-.ok{background:#e2f6ed;color:#145f47}.partial,.running{background:#fff0cd;color:#845313}.failed,.blocked{background:#ffe7df;color:#8d3227}
-.flex{display:grid;grid-template-columns:1fr 1fr;gap:16px}.flex section{min-width:0}
-summary{cursor:pointer;font-weight:600}li{padding:6px 0}ul{padding-left:19px}.scroll{overflow-x:auto}
-.meter{display:flex;height:10px;background:#e1e9eb;border-radius:8px;overflow:hidden;margin:14px 0}
-.meter i{background:#169777}details{padding:10px 0;border-top:1px solid #e4eeec}
-@media(max-width:700px){main{padding:15px 9px}header,section{padding:16px}.flex{display:block}td,th{padding:8px 4px}}
+:root {
+  --paper:#FAF8F5; --ink:#232e28; --sub:#626a64; --rule:#E7E5E0;
+  --forest:#15803D; --leaf:#15803D; --ochre:#db993c; --amber:#B45309;
+  --clay:#BE123C; --stone:#919891;
+  --book:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--paper);color:var(--ink);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+main {width:min(100% - 36px,1000px);margin:24px auto;display:grid;gap:16px}
+h1,h2,figure,p {margin:0}
+h1,h2,.number,time {font:normal 1em/1.08 var(--book);letter-spacing:-.035em}
+h1 {font-size:clamp(34px,5vw,44px)}
+h2 {font-size:clamp(22px,3vw,27px)}
+b,th {font-weight:620}
+svg {display:block}
+header,.row,.legend,.outcomes,.chat,.brand {display:flex;align-items:center}
+header {justify-content:space-between;gap:12px;padding:0 2px 4px}
+.brand {gap:13px}
+.brand svg {width:54px}
+time {font-size:19px;letter-spacing:-.015em;color:#48564e}
+.panel {background:#FFFFFF;border:1px solid var(--rule);border-radius:18px;overflow:hidden}
+.hero {padding:20px 24px 22px}
+.metrics {display:grid;grid-template-columns:1.48fr repeat(3,1fr);align-items:end}
+.metric {text-align:center;color:var(--sub);font-weight:500;font-size:13px;padding-bottom:3px}
+.metric+.metric {border-left:1px solid var(--rule)}
+.number {display:block;color:var(--ink);font-size:clamp(35px,5vw,47px);margin-bottom:6px}
+.saved {text-align:left}
+.saved .number {color:var(--forest);font-size:clamp(62px,9vw,78px);line-height:.98;letter-spacing:-.06em}
+.saved em {font:normal .47em/1 var(--book);letter-spacing:-.035em}
+.saved b,.outcomes b {color:var(--ink)}
+.flow {margin-top:19px;padding-top:15px;border-top:1px solid var(--rule)}
+.outcomes {gap:18px;color:var(--sub);font-size:13px}
+.outcomes span:first-child {color:var(--ink);font-weight:600}
+.outcomes svg {width:24px;color:#8d968f;margin-right:auto}
+.key {display:inline-block;background:var(--leaf);border-radius:3px;width:9px;height:9px;margin-right:6px}
+.duplicate {background:var(--ochre)}
+.applied {background:var(--stone)}
+.bar {margin-top:11px;height:12px;width:100%;border-radius:6px}
+table {width:100%;table-layout:fixed;border-collapse:collapse;text-align:left}
+thead th,.label {font:650 11px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--sub);letter-spacing:.115em;text-transform:uppercase}
+th,td {padding:11px 12px;vertical-align:middle}
+th:first-child {width:34%;padding-left:24px}
+thead th {padding-block:15px 12px}
+tbody tr {border-top:1px solid var(--rule)}
+tbody tr.blocked {background:#fff1f2}
+tbody tr.blocked td {color:var(--clay);font-weight:600}
+tbody td:last-child {color:#47534b}
+th span {font-weight:450;color:var(--sub);margin-left:3px}
+.row {gap:10px}
+.row svg,.chat svg {width:17px;height:17px;color:#65776b;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+tbody tr.blocked svg {color:var(--clay)}
+td:nth-child(2) {color:var(--amber)}
+td:nth-child(2)::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 9px 1px 0;background:var(--ochre)}
+tr.blocked td:nth-child(2)::before {background:#c6543b}
+.charts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.charts figure {padding:20px 18px 16px}
+.legend {gap:16px;color:var(--sub);font-size:12px;margin:15px 0 0}
+.graph {width:100%;height:auto}
+.graph text {font-size:12px;fill:var(--sub)}
+.graph .dark {fill:var(--ink);font-weight:600}
+.graph .ok {fill:var(--forest);font-weight:600}
+.graph .late {fill:var(--amber);font-weight:600}
+.graph .bad {fill:var(--clay)}
+.graph .white {fill:#fff;font-size:15px;font-weight:bold}
+.recap {display:grid;grid-template-columns:1fr 1fr;padding:19px 22px}
+.recap section+section {border-left:1px solid var(--rule);padding-left:23px}
+.recap .label {margin-bottom:9px}
+.recap .number {font-size:30px;margin-bottom:4px}
+.recap small {color:var(--sub);font-size:12.5px}
+.queue .number {color:var(--forest)}
+.stages {display:flex;align-items:flex-start;justify-content:space-between;text-align:center}
+.stages i {font:19px/30px var(--book);color:#86928a}
+.chat {gap:18px;background:#eff5ee;color:#2e4738;padding:14px 22px;font-size:13px;line-height:1.65}
+.chat .label {display:flex;align-items:center;gap:8px;color:var(--forest)}
+.chat p {border-left:1px solid #cedccf;padding-left:18px}
+.chat svg {color:inherit}
+@media(min-width:880px){
+  .charts figure {padding:24px}
+  .graph {max-width:380px;margin:auto}
+  .legend {max-width:380px;margin:19px auto 0}
+  .hero {padding:22px 30px 24px}
+  .metric,.outcomes {font-size:15px}
+  .recap {padding:22px 30px}
+  .chat {padding-inline:30px}
+  th:first-child {padding-left:30px}
+}
+@media(max-width:680px){
+  main {width:calc(100% - 24px);gap:12px;margin:16px auto}
+  .hero {padding:16px}
+  .metrics {grid-template-columns:1.6fr repeat(3,1fr)}
+  .metric,.outcomes {font-size:12px}
+  .number {font-size:30px}
+  .saved .number {font-size:50px}
+  .outcomes {gap:10px}
+  .charts {grid-template-columns:1fr;gap:12px}
+  .graph,.legend {max-width:360px;margin-inline:auto}
+  .recap {padding:16px}
+  .recap section+section {padding-left:14px}
+  .recap small {font-size:11px}
+  th:first-child {padding-left:14px}
+  th,td {padding:10px 5px;font-size:13px}
+}
+@media(max-width:540px){
+  h1 {font-size:26px}
+  .brand {gap:7px}
+  .brand svg {width:36px}
+  time {font-family:inherit;font-size:12px;font-weight:500;line-height:1.3;text-align:right}
+  time span {display:block}
+  .metrics {grid-template-columns:repeat(3,1fr);row-gap:18px}
+  .saved {grid-column:1/-1;text-align:center}
+  .metric:nth-child(2) {border:none}
+  .outcomes {justify-content:space-between;gap:4px;font-size:11px}
+  .outcomes svg {width:15px;margin-right:0}
+  .key {width:7px;height:7px;margin-right:4px}
+  .row svg {display:none}
+  th,td {font-size:12px}
+  th:first-child {width:31%;padding-left:10px}
+  th:nth-child(2) {width:36%}
+  td:nth-child(2)::before {width:6px;height:6px;margin-right:4px}
+  .recap {grid-template-columns:1fr;gap:14px}
+  .recap section+section {padding:14px 0 0;border:0;border-top:1px solid var(--rule)}
+  .chat {gap:9px;font-size:12px;padding:12px}
+  .chat p {padding-left:10px}
+  .chat .label {font-size:0;gap:0}
+}
+
+.badge,.chip {display:inline-block;padding:5px 10px;border-radius:14px;font-size:12px;font-weight:600}
+.badge {margin-left:auto}
+.ok,.healthy {color:var(--forest);background:#eff8ef}
+.partial,.running {color:var(--amber);background:#fff6e5}
+.blocked,.failed {color:var(--clay);background:#fff1f2}
+.bar {background:var(--rule);overflow:hidden}
+th,td {overflow-wrap:anywhere}
+.outcomes {flex-wrap:wrap}
+summary {cursor:pointer}
+details {padding:14px 18px}
+details details {border-top:1px solid var(--rule);padding:10px 0}
+.strip {display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+@media(max-width:540px){
+  header {flex-wrap:wrap;gap:6px}
+  time {width:100%;text-align:left;padding-left:43px}
+  time span {display:inline}
+  .badge {font-size:11px}
+}
 """
+
+SUNRISE = '''<svg viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="32" fill="#e7eee5"/>
+        <path d="M19 37a13 13 0 0 1 26 0" fill="#e4ac58"/>
+        <g fill="none" stroke-linecap="round" stroke-width="2">
+          <path stroke="#a96819" d="M32 13v6m-11-3 3 5m-11 3 5 3m25-11-3 5m11 3-5 3"/>
+          <path stroke="#226343" d="M10 37h44M15 43h34M23 49h18"/>
+        </g>
+      </svg>
+      <h1>Morning Brief</h1>'''
+
+ICONS = {
+    'mail': '<rect x="1.5" y="3.5" width="17" height="13" rx="2"/><path d="m2 5 8 6 8-6"/>',
+    'board': '<rect x="2" y="2.5" width="16" height="15" rx="2"/><path d="M2 7h16m-13-2.25h.2m2.5 0h.2"/>',
+    'calendar': '<rect x="2" y="4" width="16" height="14" rx="2"/><path d="M6 2v4m8-4v4M2 9h16m-12 4h2m4 0h2"/>',
+    'chat': '<path d="M5 3h10q3 0 3 3v6q0 3-3 3H8l-5 3v-4q-1-.5-1-3V6q0-3 3-3Z"/>',
+    'prep': '<path d="M7 4H4v14h12V4h-3M7 11l2 2 4-5"/><rect x="7" y="2" width="6" height="4" rx="1"/>',
+    'preview': '<path d="M5 3h10q3 0 3 3v6q0 3-3 3H8l-5 3v-4q-1-.5-1-3V6q0-3 3-3Z M6 8h8M6 11h5"/>',
+    'clock': '<circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/>',
+    'ok': '<path d="m3 10 5 5 9-10"/>',
+}
+
+
+def icon(name):
+    return f'<svg viewBox="0 0 20 20" aria-hidden="true">{ICONS[name]}</svg>'
 
 
 def badge(key, status):
@@ -172,92 +271,180 @@ def preview(brief, families):
     return ''.join(parts) + '</section>'
 
 
-def render(config, today, preview_path=None, example=None, example_note=None):
+def _value(n):
+    return "—" if n is None else str(n)
+
+
+def _hero(day):
+    split = " · ".join(f"<b>{day.sources[key]}</b> {label}" for key, label in monitor.LABELS.items()
+                       if day.sources[key])
+    rate = f"{day.saved / day.staged:.1%}" if day.staged and day.saved is not None else "—"
+    cache = f"{day.cache:.1%}" if day.cache is not None else "—"
+    metrics = "".join(f'<div class="metric"><span class="number">{v}</span>{label}</div>'
+                      for label, v in (("Yield", rate), ("Cache", cache), ("Backlog", _value(day.backlog))))
+    outcomes = [(day.saved, "saved", "", "leaf"), (day.dupes, "dupes", "duplicate", "ochre"),
+                (day.applied, "applied", "applied", "stone")]
+    labels, bars = [], []
+    x = 0
+    scale = max(day.staged or 0, sum(n or 0 for n, *_ in outcomes), 1)
+    for n, label, key, color in outcomes:
+        labels.append(f'<span><i class="key {key}"></i><b>{_value(n)}</b> {label}</span>')
+        if n:
+            width = n * 690 / scale
+            bars.append(f'<rect x="{x:.2f}" width="{width:.2f}" height="12" fill="var(--{color})" stroke="white"/>')
+            x += width
+    return f'''<section class="panel hero" aria-label="Job search">
+    <div class="metrics"><div class="metric saved"><h2 class="number">{_value(day.saved)} <em>saved</em></h2>
+    {split or "—"}</div>{metrics}</div>
+    <figure class="flow"><figcaption class="outcomes"><span>{_value(day.staged)} staged</span>
+    <svg viewBox="0 0 24 14" aria-hidden="true"><path d="M1 7H22M16 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    {"".join(labels)}</figcaption>
+    <svg class="bar" viewBox="0 0 690 12" preserveAspectRatio="none" aria-hidden="true">{"".join(bars)}</svg>
+    </figure></section>'''
+
+
+def _issues(issues):
+    rows = []
+    for issue in issues:
+        count = f' <span>({issue.count})</span>' if issue.count else ""
+        style = ' class="blocked"' if issue.blocked else ""
+        rows.append(f'<tr{style}><th scope="row"><div class="row">{icon(issue.icon)}'
+                    f'<div>{escape(issue.label)}{count}</div></div></th>'
+                    f'<td>{escape(issue.why)}</td><td>{escape(issue.fix)}</td></tr>')
+    if not rows:
+        rows.append(f'<tr class="healthy"><th colspan="3"><div class="row">{icon("ok")}All systems healthy</div></th></tr>')
+    return ('<section class="panel" aria-label="Issues"><table><thead><tr>'
+            '<th scope="col">Issue</th><th scope="col">Why</th><th scope="col">Fix</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></section>')
+
+
+def _trend(report):
+    top = max((d.saved or 0) + (d.excluded or 0) for d in report.week.values())
+    step = max(1, (top + 4) // 5)
+    parts = []
+    for i in range(6):
+        y = 154 - 27 * i
+        parts.append(f'<path stroke="var(--rule)" d="M25 {y}H299"/>'
+                     f'<text x="22" y="{y+4}" text-anchor="end">{i*step}</text>')
+    for i, (date, day) in enumerate(report.week.items()):
+        x = 43.5 + 39 * i
+        caption = f"{date:%b} {date.day}" if not i or date.day == 1 else str(date.day)
+        style = ' class="ok"' if date == report.day else ""
+        parts.append(f'<g text-anchor="middle"><text x="{x}" y="175"{style}>{caption}</text>')
+        if day.saved is None:
+            parts.append(f'<rect x="{x-11.5}" y="19" width="23" height="135" rx="5" fill="#fcfbf8" '
+                         f'stroke="#cdcec7" stroke-dasharray="3 4"><title>{date} pending</title></rect>')
+        else:
+            y = 154
+            parts.append(f'<title>{date} · {day.saved} saved · {_value(day.excluded)} excluded</title>')
+            for n, color, style in ((day.saved, "leaf", "white"), (day.excluded, "ochre", "dark")):
+                if not n:
+                    continue
+                height = n * 27 / step
+                y -= height
+                parts.append(f'<rect x="{x-13.5}" y="{y:.2f}" width="27" height="{height:.2f}" fill="var(--{color})"/>')
+                if height >= 15:
+                    parts.append(f'<text x="{x}" y="{y+height/2+4:.2f}" class="{style}">{n}</text>')
+            if y == 154:
+                parts.append(f'<text x="{x}" y="149">0</text>')
+        parts.append("</g>")
+    return f'''<figure class="panel"><h2>7-Day Saves &amp; Exclusions</h2>
+    <div class="legend"><span><i class="key"></i>Saved</span><span><i class="key duplicate"></i>Excluded</span></div>
+    <svg class="graph" viewBox="0 0 300 181" role="img" aria-label="Daily saves and exclusions">
+    {"".join(parts)}</svg></figure>'''
+
+
+def _health(sources):
+    rows = []
+    for i, (label, age, ratio, blocked) in enumerate(sources):
+        y = 53 + 34 * i
+        cls = "bad" if blocked or age is None or age >= 48 else "late" if age > 24 else "ok"
+        color = {"bad": "var(--clay)", "late": "var(--ochre)", "ok": "url(#today)"}[cls]
+        hours = "—" if age is None else f"{int(age)}h" if age >= 1 else "<1h"
+        rows.append(f'<g><title>{label} · {escape(hours)} {ratio}</title>'
+                    f'<text x="0" y="{y+4}" class="dark">{label}</text>'
+                    f'<rect x="68" y="{y-5}" width="156" height="10" rx="5" fill="#eeeee9"/>')
+        if age is not None:
+            width = max(4, min(age, 48) * 3.25)
+            rows.append(f'<rect x="68" y="{y-5}" width="{width:.2f}" height="10" rx="5" fill="{color}"/>')
+        rows.append(f'<text x="299" y="{y+4}" text-anchor="end" class="{cls}">{ratio or escape(hours)}</text></g>')
+    return f'''<figure class="panel"><h2>Source Health</h2>
+    <svg class="graph" viewBox="0 0 300 212" role="img" aria-label="Source freshness and healthy boards">
+    <defs><pattern id="today" patternUnits="userSpaceOnUse" width="5" height="5">
+    <rect width="5" height="5" fill="#dceee3"/><path d="M-1 1l2-2M0 5l5-5M4 6l2-2" stroke="#65a27d" stroke-width="1.6"/>
+    </pattern></defs><text x="68" y="27">0h</text><text x="146" y="27" text-anchor="middle" class="late">24h</text>
+    <text x="224" y="27" text-anchor="middle" class="bad">48h</text>{"".join(rows)}
+    <path d="M146 35V202" stroke="#b87520" stroke-dasharray="3 3"/>
+    <path d="M224 35V202" stroke="#c37764" stroke-dasharray="3 3"/></svg></figure>'''
+
+
+def _recap(root, report, funnel):
+    total = collections.Counter()
+    for counts in funnel.values():
+        total.update(counts)
+    stages = "<i>→</i>".join(f'<div><span class="number">{total[key]}</span><small>{title}</small></div>'
+                             for key, title in (("saved", "Saved"), ("applications", "Applied"),
+                                                ("interviews", "Interview / offer")))
+    queue = f"{report.queued} staged" if report.queued else "No pending queue"
+    if report.queued is None:
+        queue = "Queue unverified"
+    split = " · ".join(f"{report.split[key]} {label}" for key, label in
+                       (("external_ats", "ATS"), ("easy_apply", "Easy Apply"), ("external_portal", "Portal"))
+                       if report.split[key])
+    prep = report.prep
+    if prep:
+        split += ("<br>" if split else "") + f'{prep["filled_ready"]} ready · {prep["hold"]} held · {prep["overflow"]} overflow'
+    lines = monitor.frozen_standup(root, report) or monitor.standup(
+        report, _value(report.current.saved), _value(report.current.backlog))
+    return f'''<footer class="panel"><div class="recap">
+    <section class="queue"><h2 class="label">5 PM queue</h2><div class="number">{queue}</div><small>{split}</small></section>
+    <section><h2 class="label">All-time conversion</h2><div class="stages">{stages}</div></section></div>
+    <div class="chat"><h2 class="label">{icon("preview")}Chat</h2>
+    <p>{escape(lines[0])}<br>{escape(lines[1])}</p></div></footer>'''
+
+
+def render(config, today, preview_path=None, example=None, example_note=None, *, report=None):
     root = Path(config["instance_root"])
     wb = setup.runtime_profile(config)["trackers"]["jobs"]["workbook_id"]
     snap = local_excel.inspect_workbook(config["tracker"]["path"], wb)
     funnel, changes = analytics(root, snap, today)
-    runs = history(root)
-    heading = "Morning brief preview" if preview_path else "Discovery monitor"
-    parts = ['<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-             f'<title>{heading}</title><style>{STYLE}</style><main><header><small>Job Search Ops · {today:%d %b %Y}</small>',
-             f'<h1>{heading}</h1><p>Private snapshot · Local tracker and run evidence</p></header>']
-    alarms = gaps(root, runs)
-    if alarms:
-        parts.append('<section><h2>Missing or unfinished after 45 minutes</h2>' +
-                     strip({s: "unknown" for s in alarms}) + '</section>')
+    report = report or monitor.collect(config, today)
+    status, label = ("ok", "Healthy")
+    if report.issues:
+        status, label = ("blocked", "Blocked") if report.issues[0].blocked else ("partial", "Needs review")
+    date = f"{today:%b} {today.day}, {today.year}"
+    parts = [f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
+    <title>Morning Brief · {date}</title><style>{STYLE}</style></head><body><main>
+    <header><div class="brand">{SUNRISE}</div><span class="badge {status}">{label}</span>
+    <time datetime="{today}"><span>{today:%A},</span> {date}</time></header>''',
+             _hero(report.current), _issues(report.issues), '<div class="charts">',
+             _trend(report), _health(report.sources), '</div>', _recap(root, report, funnel)]
     if preview_path:
         parts.append(preview(q.read(preview_path), config["_profile"]["role_policy"]["families"]))
-    current = example or (runs[0] if runs else None)
-    if current:
-        parts += ['<section><small>Run health</small>',
-                  f'<h2>{escape(current["slot"])} · {escape(current["source"])} {badge(current["status"],current["status"])}</h2>',
-                  strip(current["stages"], current["source"]), '<p>✅ Verified　🟡 Partial　⛔ Blocked　❌ Failed　➖ Skipped　❓ Unknown　⏳ Running</p>']
-        if example and example_note:
-            parts.append(f'<p>{escape(example_note)}</p>')
-        parts.append('</section>')
-    if not preview_path and (root / "staging/linkedin/slots").is_dir() and (root / "staging/careers_dataset/slots").is_dir():
-        from .daily import inputs, saved_runs
-        rollup = inputs(config, today.isoformat())
-        writes = list(saved_runs(root, wb, today.isoformat(), runs))
-        parts.append('<section><h2>Verified tracker additions</h2>')
-        if not writes:
-            parts.append('<p>No verified morning save receipt available.</p>')
-        for write in writes:
-            label = "Morning run" if len(writes) == 1 else escape(write["run_id"])
-            breakdown = " · ".join(f"{escape(SOURCE_LABEL.get(k, k))} {v}" for k, v in write["sources"].items())
-            parts.append(f'<p><b>{label} · {write["saved"]} added</b><br>{breakdown}</p>')
-        parts.append('</section>')
-        parts.append('<section><h2>Morning inputs</h2><p>Includes the previous evening. Staged counts precede duplicate and application checks.</p>')
-        for stage in rollup["collector_slots"]:
-            label = stage["slot"] + " · " + SOURCE_LABEL.get(stage["source"], stage["source"])
-            if "staged" not in stage:
-                parts.append('<p>' + badge(label, "unknown") + ' Check source evidence</p>')
-                continue
-            status = "ok" if stage["status"] == "complete" else "partial"
-            count = str(stage["staged"]) + " staged"
-            if "sightings" in stage:
-                count += f' · {stage["sightings"]} sightings · {stage["unique"]} unique IDs'
-            parts.append('<p>' + badge(label, status) + ' ' + count + (' · processed' if stage["consumed"] else ' · pending') + '</p>')
-        if rollup["linkedin_unique_verified"] is not None:
-            parts.append(f'<p><b>{rollup["linkedin_unique_verified"]} distinct LinkedIn postings across both scans</b></p>')
-        parts.append('</section>')
-    queue_path = root / "state/preparation.json"
-    if queue_path.exists():
-        counts = collections.Counter(r["state"] for r in q.read(queue_path).values())
-        parts.append('<section><h2>Preparation queue</h2><div class="strip">')
-        for state in ("overflow", "review", "hold", "manual", "filled_ready"):
-            parts.append(f'<span class="chip">{state.replace("_"," ").capitalize()} · {counts[state]}</span>')
-        parts.append('</div><p>Last recorded dispositions. A prepared form does not confirm submission.</p></section>')
-    parts.append('<section><h2>Source performance</h2><div class="scroll"><table><tr><th>First source</th><th>Saved</th><th>Applied¹</th><th>Reached interview or offer</th><th>Share of applied</th></tr>')
-    for key, counts in sorted(funnel.items(), key=lambda x: -x[1]["saved"]):
-        n, m = counts["applications"], counts["interviews"]
-        pct = f"{m/n:.1%}" if n else "—"
-        parts.append(f'<tr><td>{escape(SOURCE_LABEL.get(key,"Unattributed"))}</td><td>{counts["saved"]}</td><td>{n}</td><td>{m}</td><td>{pct}</td></tr>')
-    parts.append('</table></div><p>¹ Includes applied, interviewing, offer, rejected and withdrawn statuses. Each job counts once by earliest recorded source. Includes past interview stages in verified tracking updates. Unrecorded stage changes are unknown.</p></section>')
-    parts.append('<section><h2>Companies with more new matches</h2><p>Last seven days versus the previous seven. At least three new matches and an increase of two or more. Coverage changes can affect volume.</p>')
-    if not changes:
-        parts.append('<p>No increases above threshold.</p>')
-    for company, a, b in changes:
-        parts.append(f'<div><strong>{escape(company)}</strong>　{b} → {a}</div>')
-    parts.append('</section><section><h2>Run history</h2><p>Each retry has its own row. Older runs show only the recorded result.</p>')
-    for entry in runs:
-        parts.append(f'<details><summary>{badge(entry["status"],entry["status"])}　{escape(entry["slot"])} · {escape(entry["source"])}</summary>{strip(entry["stages"], entry["source"])}</details>')
-    return "".join(parts) + "</section></main></html>", changes
+    if example:
+        parts.append(strip(example["stages"], example["source"]) + escape(example_note or ""))
+    if report.runs:
+        parts.append(f'<details class="panel"><summary>Attempt history · {len(report.runs)}</summary>')
+        for entry in report.runs:
+            parts.append(f'<details><summary>{badge(entry["status"],entry["status"])} '
+                         f'{escape(entry["slot"])} · {escape(entry["source"])}</summary>'
+                         f'{strip(entry["stages"], entry["source"])}</details>')
+        parts.append("</details>")
+    return "".join(parts) + "</main></body></html>", changes
 
 
-def write(config, today):
-    html, changes = render(config, today)
-    folder = Path(config["instance_root"]) / "evidence"
-    if folder.is_symlink():
-        raise q.ProtocolError("Unexpected evidence path")
-    folder.mkdir(mode=0o700, exist_ok=True)
-    target = folder / "monitor.html"
-    fd, temp = tempfile.mkstemp(dir=folder)
+def write(config, today, html_out=None):
+    report = monitor.collect(config, today)
+    html, changes = render(config, today, report=report)
+    target = no_symlink(html_out or Path(config["instance_root"]) / "evidence/monitor.html")
+    if not html_out:
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=target.parent)
     try:
-        with os.fdopen(fd, "w") as out:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(html)
         os.replace(temp, target)
     finally:
         Path(temp).unlink(missing_ok=True)
-    return {"dashboard": str(target), "company_increases": changes, "missing_or_unfinished": gaps(folder.parent, history(folder.parent))}
+    return {"dashboard": str(target), "company_increases": changes, "missing_or_unfinished": report.missing}

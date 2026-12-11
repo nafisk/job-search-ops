@@ -103,6 +103,7 @@ def parser():
     p.add_argument("--blocklist")
     command("packet-precheck", "Read-only validate a staged packet against schema and approved-policies.json", ("root", "packet"))
     p = command("render-brief", "Render prioritized chat, plain-text, and HTML briefs with identical URLs", ("config", "run-date", "input", "out-dir"))
+    p.add_argument("--standup", action="store_true", help="Freeze a two-line daily scorecard with the links in every format")
     p.add_argument("--operational-note")
     p.add_argument("--include-backlog", action="store_true")
     p.add_argument("--blocklist")
@@ -113,7 +114,8 @@ def parser():
     p.add_argument("--stage", action="append", default=[])
     p.add_argument("--finish", action="store_true")
     command("daily-inputs", "Verify previous evening and morning collector evidence without consuming it", ("config", "as-of"))
-    command("ops-dashboard", "Refresh private HTML and local source analytics", ("config","as-of"))
+    p = command("ops-dashboard", "Refresh private HTML and local source analytics", ("config","as-of"))
+    p.add_argument("--html-out", help="Write HTML here instead of the private monitor (JSON uses --output)")
     p = command("prep-plan", "Reconcile the preparation review queue", ("config","run-id","as-of"))
     p.add_argument("--decisions")
     p.add_argument("--same-morning", action="store_true",
@@ -224,7 +226,7 @@ def run_command(args):
         from . import operations, dashboard
         day = datetime.date.fromisoformat(args.as_of)
         if name == "ops-dashboard":
-            return dashboard.write(config, day), 0
+            return dashboard.write(config, day, args.html_out), 0
         if name == "freshness":
             return operations.freshness(config, day, read_json(args.observations) if args.observations else (), args.limit), 0
         return operations.prep_plan(config, args.run_id, day, read_json(args.decisions) if args.decisions else (),
@@ -305,6 +307,7 @@ def run_command(args):
                 args.run_date,
                 args.input,
                 args.out_dir,
+                standup=args.standup,
                 operational_note=args.operational_note,
                 include_unapplied_backlog=args.include_backlog,
                 blocklist_path=args.blocklist,

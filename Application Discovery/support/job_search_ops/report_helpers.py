@@ -300,7 +300,7 @@ def _default_filters_from_config(config):
     return [line1, line2, line3]
 
 
-def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, operational_note=None, include_unapplied_backlog=False, blocklist_path=None, filter_applied=True):
+def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, operational_note=None, include_unapplied_backlog=False, blocklist_path=None, filter_applied=True, standup=False):
     """Render identical prioritized chat markdown, plain-text, and HTML email bodies."""
     from . import applied_cache
     from .cooloff import newly_expired_cooloffs
@@ -464,6 +464,14 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
     if note:
         md_lines.extend(["", note.strip()])
 
+    if standup:
+        from . import monitor
+        telemetry = monitor.collect(config, run_date)
+        lines = monitor.standup(telemetry, sum(len(g["roles"]) for g in ordered_groups), len(backlog_roles))
+        md_lines.extend(["", "  \n".join(lines)])
+        plain_lines.extend(["", "\n".join(lines)])
+        html_sections.append(_standup_html(lines))
+
     chat_md = "\n".join(md_lines) + "\n"
     plain_txt = "\n".join(plain_lines) + "\n"
     email_html = (
@@ -495,12 +503,18 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
         path.write_text(text, encoding="utf-8")
         os.chmod(path, 0o600)
 
+    if standup:
+        snapshot["standup"] = lines
     q.atomic(out / "public-snapshot.json", snapshot)
     snap_sha = hashlib.sha256((out / "public-snapshot.json").read_bytes()).hexdigest()
     write_private(out / "chat-report.md", chat_md)
     write_private(out / "email.txt", plain_txt)
     write_private(out / "email.html", email_html)
-    q.atomic(out / "report-subject.json", {"subject": subject, "run_date": run_date_str, "snapshot_sha256": snap_sha})
+    subject_info = {"subject": subject, "run_date": run_date_str, "snapshot_sha256": snap_sha}
+    if standup:
+        subject_info["file_sha256"] = {name: hashlib.sha256(body.encode()).hexdigest()
+                                       for name, body in zip(BODY_FILES.values(), (chat_md, plain_txt, email_html))}
+    q.atomic(out / "report-subject.json", subject_info)
 
     return {
         "schema_version": 1,
@@ -541,6 +555,31 @@ BODY_FILES = {"text/markdown": "chat-report.md", "text/plain": "email.txt", "tex
 ROLE_FLAGS = ("referral_available", "prior_preparation", "possible_prior_application")
 
 
+def _standup_html(lines):
+    return ('<p style="border-top:1px solid #e7e5e0;padding-top:10px;color:#235438">'
+            + "<br>".join(html.escape(line) for line in lines) + "</p>")
+
+
+def _verify_standup(subject, snapshot, snapshot_bytes, raw, bodies):
+    # Compare against the freeze, never recompute from telemetry that can change before send.
+    lines = snapshot.get("standup")
+    if (not isinstance(lines, list) or len(lines) != 2 or not all(isinstance(s, str) for s in lines)
+            or subject.get("snapshot_sha256") != hashlib.sha256(snapshot_bytes).hexdigest()):
+        raise q.ProtocolError("Daily Standup snapshot changed")
+    saved = sum(len(g["roles"]) for g in snapshot["groups"])
+    backlog = len(snapshot.get("backlog_roles", []))
+    day = dt.date.fromisoformat(snapshot["run_date"])
+    heading = f"Daily Standup · {day:%b} {day.day} · {saved} saved"
+    if not re.fullmatch(re.escape(heading) + rf"(?: \(\d+ staged\))? · {backlog} backlog", lines[0]):
+        raise q.ProtocolError("Daily Standup differs from verified rows")
+    blocks = ("  \n".join(lines), "\n".join(lines), _standup_html(lines))
+    for mime, block in zip(BODY_FILES, blocks):
+        digest = hashlib.sha256(raw[mime]).hexdigest()
+        if (subject.get("file_sha256", {}).get(BODY_FILES[mime]) != digest
+                or bodies[mime].count("Daily Standup · ") != 1 or bodies[mime].count(block) != 1):
+            raise q.ProtocolError(f"Daily Standup or frozen body differs in {mime}")
+
+
 def verify_role_bodies(roles, bodies):
     """Require the renderer's exact identity, link and badges on the same role line."""
     lines = {mime: set(body.splitlines()) for mime, body in bodies.items()}
@@ -578,6 +617,10 @@ def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
 
     raw = {mime: (out / name).read_bytes() for mime, name in BODY_FILES.items()}
     bodies = {mime: data.decode("utf-8") for mime, data in raw.items()}
+    subject_path = out / "report-subject.json"
+    subject_info = q.read(subject_path) if subject_path.exists() else {}
+    if "standup" in snapshot or "file_sha256" in subject_info:
+        _verify_standup(subject_info, snapshot, snapshot_bytes, raw, bodies)
     verify_role_bodies(all_roles, bodies)
     md, plain, html_body = (bodies[mime] for mime in BODY_FILES)
     parser = _HTMLAnchorCheck()
