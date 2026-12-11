@@ -18,7 +18,7 @@ const descriptions = {
   "Daily Summary": "Live counts from the shared Jobs tracker. Source coverage is recorded separately.",
   "Referral Watchlist": "Your referral companies and contacts. Keep personal details in your own workbook.",
   "How to Use": "One place for discoveries. Clear receipts for what was saved and delivered.",
-  "Rated Companies": "Your supplied Blind 3.5+ list. Ratings are user-supplied, dated research inputs.",
+  "Rated Companies": "Use your chosen Blind rating cutoff. Starter ratings are historical.",
   "Rated Search Coverage": "Search scope and completeness for each company and run, including blocked sources.",
   "Job Sources": "Provenance for qualified source sightings. Avoid editing these managed rows by hand."
 };
@@ -70,7 +70,7 @@ const guide = wb.worksheets.getItem("How to Use");
 guide.getRange("A:A").format.columnWidth = 27;
 guide.getRange("A5:B13").values = [
   ["Start", "Complete Application Discovery/ONBOARDING.md in the repository. This blank file contains no account identifiers or job history."],
-  ["Discovery", "Email alerts and Blind feed the Jobs tab. You can also run a targeted portal search."],
+  ["Discovery", "Blind picks, Top 500 boards, Gmail alerts and LinkedIn feeds share one Jobs list."],
   ["Your edits", "Edit Application Status, Referral Contact, and Notes. The coordinator preserves them when a job is seen again."],
   ["Managed fields", "Keep the header names and hidden Job Key column. Keep the Job Sources rows."],
   ["Referrals", "Available means the employer is on your saved referral list. Track application steps in Application Status or Notes."],

@@ -32,7 +32,7 @@ Use [the report guide](report.md) for which receipts and source gaps to include.
 
 ## Start a discovery source
 
-Use the [start check below](#routine-operation) with `main` for email, LinkedIn Jobs and referrals or `blind` for rated companies. A helper without private-root access needs central's fresh passing check for that assignment.
+Use the [start check below](#routine-operation) with `main` for Gmail alerts, LinkedIn Jobs, Top 500 boards and referrals or `blind` for rated companies. A helper without private-root access needs central's fresh passing check for that assignment.
 
 Freeze scope and policy. Reserve an attempt before each tool call and keep its query, message ID, URL or cursor and outcome. Report coverage and gaps through the [shared handoff](handoffs.md#producer-handoff).
 
@@ -48,4 +48,4 @@ A pending [preference pilot](preferences.md) holds the affected path. Use the cu
 
 Use `doctor --workflow main` or `doctor --workflow blind` with `--config` and the evidence bundle to check the relevant tools. Blind needs public research and handoff access. Central checks its own Gmail and writer access as applicable. Tool readiness doesn't clear a pilot gate.
 
-Follow the [main runbook](../run.md) or [recovery guide](upgrade-and-recovery.md). Keep the scheduled runner and private storage available when a schedule is selected. Manual mode needs no automation. A separate Blind timer queues work for central without creating a central timer. Resume missed windows from the saved checkpoint with overlap. Leave inactive schedules inactive unless the user requests a change.
+Follow the [main runbook](../run.md) or [recovery guide](upgrade-and-recovery.md). Keep the scheduled runner and private storage available when a schedule is selected. Manual mode needs no automation. The [video schedule](scheduled.md#the-four-daily-runs) includes Blind in the coordinator run. Only standalone Blind uses its own timer. Resume missed windows from the saved checkpoint with overlap. Leave inactive schedules inactive unless the user requests a change.

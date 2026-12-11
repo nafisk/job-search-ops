@@ -254,6 +254,19 @@ class PipelineTests(unittest.TestCase):
         tabs = discovery_export._posting_tabs(queue.storage(self.root), WORKBOOK, "UTC")
         self.assertEqual(len(tabs["LinkedIn Alerts"]["rows"]), 1)
 
+    def test_top_500_jobs_stay_in_tracker_without_breaking_three_tab_export(self):
+        from job_search_ops import discovery_export
+
+        settings = policies()
+        queue.configure_policies(self.root, WORKBOOK, settings | {"careers_dataset": settings["email"]})
+        _, receipt = self.save(packet("careers_dataset", "boards", "example:J104", "board:J104"))
+        self.assertEqual(receipt["new_jobs"][0]["source"], "careers_dataset")
+        self.save(packet("email", "alerts", "example:J105", "mail:J105"))
+        tabs = discovery_export._posting_tabs(queue.storage(self.root), WORKBOOK, "UTC")
+        self.assertEqual(set(tabs), set(discovery_export.TABS.values()))
+        self.assertEqual(len(tabs["LinkedIn Alerts"]["rows"]), 1)
+        self.assertEqual(sum(len(tab["rows"]) for tab in tabs.values()), 1)
+
     def test_native_jobs_table_keeps_its_dropdown_on_insert(self):
         tab = self.connector.tab("Jobs")
         tab["tables"] = [{

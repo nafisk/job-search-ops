@@ -2,6 +2,8 @@
 
 Keep your address and route LinkedIn alerts to **Job Alerts**. Automated discovery reads Gmail. Use the separate [Outlook guide](optional/outlook-alerts.md) to organize an Outlook mailbox.
 
+For the [walkthrough](../../README.md), sign in to LinkedIn in the agent’s **internal browser**, search by role and location and choose **daily** email alerts to Gmail. Connect Gmail MCP on the scheduled host. Have the agent find a newly delivered alert and extract one direct job link from its full message. Keep the setup pending until that works.
+
 ## 1. Check what is already set up
 
 Use the [confirmed search profile](../ONBOARDING.md#confirm-the-search-profile) to choose alert searches and filters. Review any hard requirements that LinkedIn cannot express when screening the resulting jobs.

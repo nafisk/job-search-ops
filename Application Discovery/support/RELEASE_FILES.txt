@@ -139,3 +139,6 @@ ONBOARDING.md
 README.md
 Resume/README.md
 Resume/resume-content-optimization.md
+media/job-search-ops.mp4
+media/job-search-ops.srt
+media/workflow.png

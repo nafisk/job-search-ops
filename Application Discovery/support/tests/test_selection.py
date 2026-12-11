@@ -118,6 +118,50 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "coordinated discovery uses the main schedule"):
             self.load()
 
+    def test_prebuilt_local_excel_only_checks_node_for_explicit_legacy_tools(self):
+        from job_search_ops.__main__ import parser
+
+        self.local()
+        cfg = self.load()
+        self.assertNotIn("node", doctor.local_probes(cfg))
+        self.assertFalse({"node", "artifact_tool"} & {c["id"] for c in doctor.required_capabilities(cfg)})
+        args = parser().parse_args(["referrals-local", "--config", str(self.h.config_path)])
+        self.assertEqual((args.node, args.node_modules), (None, None))
+        self.h.settings["adapters"]["spreadsheet_templates"] = "artifact_tool"
+        self.assertTrue({"node", "artifact_tool"} <= {c["id"] for c in doctor.required_capabilities(self.load())})
+
+    def test_walkthrough_four_sources_and_internal_browser(self):
+        self.local()
+        self.h.settings["tracking"]["gmail"] = False
+        self.h.settings["discovery"].update(email=True, linkedin=True, careers_dataset=True, coordinated=True)
+        self.h.settings["sources"].update(gmail_queries=["from:alerts.example.invalid"],
+                                          rated_companies_path=str(self.h.base / "rated_companies_path.json"))
+        self.h.settings["modules"]["blind"] = True
+        self.h.settings["blind_policy"] = json.loads((config.SUPPORT_ROOT / "config/legacy/installation.json").read_text())["blind_policy"]
+        self.h.profile["source_access"]["authenticated_browser"] = "builtin_browser"
+        self.h.profile["integrations"]["browser"] = {"enabled": True, "required": True,
+                                                       "connection_ref": "internal-browser", "expected_identity": "alex@example.invalid"}
+        cfg = self.load()
+        plan = config.execution_plan(cfg)
+        self.assertEqual(set(plan["daily_discovery"]), {"email", "blind", "linkedin", "careers_dataset"})
+        self.assertEqual(plan["tracking"], [])
+        self.assertEqual(plan["schedules"], [])
+        self.assertFalse(plan["selectors"]["email_delivery"])
+        self.assertIn({"operation": "read_linkedin_jobs", "browser": "builtin_browser"},
+                      setup.setup_plan(cfg)["permissions_to_review"])
+        checks = {c["capability"]: c for c in doctor.run_doctor(cfg, workflow="main")["checks"]}
+        self.assertTrue(checks["authenticated_browser"]["blocking"])
+        self.assertFalse(checks["authenticated_browser"]["ready"])
+        manifest = {"resources": {key: {"status": "verified", "resource_id": key}
+                                  for key in ("tracker:tracker", "chat:central", "chat:blind", "chat:email")}}
+        prompt = setup.render_prompts(cfg, manifest)["main"]
+        self.assertIn("internal browser", prompt)
+        self.assertIn("Careers Dataset/run.md", prompt)
+        self.assertIn("docs/scheduled.md", prompt)
+        self.h.profile["integrations"]["browser"]["required"] = False
+        with self.assertRaisesRegex(config.ConfigError, "source_access.authenticated_browser"):
+            self.load()
+
     def test_linkedin_selection_uses_central_browser_with_scoped_readiness(self):
         self.local()
         self.h.settings["tracking"]["gmail"] = False

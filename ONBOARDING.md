@@ -6,11 +6,11 @@ Choose the workflows you need. Ask the agent to reuse confirmed answers and foll
 | --- | --- |
 | Review a resume | [Resume](Resume/README.md) |
 | Audit or edit a LinkedIn profile | [LinkedIn](LinkedIn/README.md) |
-| Find jobs from alerts, referral portals or Blind company research | [Application Discovery](<Application Discovery/ONBOARDING.md>) |
+| Find openings and track applications | [Application Discovery](<Application Discovery/ONBOARDING.md>) |
 
 Use supplied files for resume and LinkedIn content reviews. For operational workflows, keep the complete repo or reviewed release ZIP contents in a permanent folder the agent can access.
 
-Alerts, referral portals and Blind research share one tracker and central writer. Choose the sources you need.
+For the [video walkthrough](media/job-search-ops.mp4), choose [Application Discovery](<Application Discovery/ONBOARDING.md>), local Excel and all four sources. They share one tracker. You can also choose individual sources or add referral searches.
 
 ## Ask your agent to guide setup
 
@@ -31,33 +31,29 @@ Save my private setup summary with any blockers and the exact next request.
 | --- | --- |
 | Local files and [Python 3.10+](https://www.python.org/downloads/) | Operational workflows. The shared runtime requires POSIX file locking through `fcntl` and IANA timezone data. |
 | Public search and page reads | Job research. |
-| Browser controls | Live LinkedIn work and interactive career sites. Sign in yourself. The agent verifies the selected session and preserves existing tabs and edits. |
+| Browser controls | Use the agent’s internal browser for LinkedIn in the walkthrough. Sign in yourself. The agent verifies the selected session and preserves existing tabs and edits. |
 | Google Drive and Sheets connector | A Google tracker or Sheets discovery export. Verify the account, workbook and permitted operations. |
 | [Excel runtime](<Application Discovery/docs/local-excel.md>) | Built-in pure-Python OOXML writer (no Node or third-party Excel packages required). |
-| Gmail or Calendar connectors | Gmail for selected discovery, tracking or report email. Calendar for selected interview tracking. |
+| Gmail or Calendar connectors | Gmail MCP for LinkedIn alerts. Tracking and sending yourself reports are separate choices. Calendar for selected interview tracking. |
 | [Mac Messages MCP](https://github.com/carterlasalle/mac_messages_mcp) | Selected Messages tracking. Follow the [Messages setup guide](<Application Discovery/docs/messages.md>). |
 
 Use the selected guide's access checks and report any missing access that affects the requested work. See [Application Discovery tools](<Application Discovery/docs/tools.md>).
 
-## Choose where your private data lives (3 paths)
+## Choose where your private data lives
 
-Keep the public `job-search-ops` engine repo clean so you can always `git pull` upstream updates without merge conflicts or leaking personal data. Choose one of three data-storage options:
+Share your résumé and preferences in your agent’s private setup chat. Pick one permanent location for your profile, workbook and history. Keep personal files out of the public repository’s tracked files.
 
-1. **Create a new private data repo (recommended for backup & multi-machine sync):**
-   ```sh
-   python3 -m job_search_ops init-data-dir --dest ~/Developer/agent-data/job-search-data --git-root ~/Developer/agent-data --git-init
-   ```
-2. **Use an existing private data repo:**
-   ```sh
-   python3 -m job_search_ops init-data-dir --dest /path/to/your-private-repo/job-search-data
-   ```
-3. **Keep everything locally inside this repo (simplest for single-machine setup):**
-   ```sh
-   python3 -m job_search_ops init-data-dir --dest ./private/job-search-data
-   ```
-   (`private/` is gitignored automatically.)
+- **In this checkout** use `private/job-search-data/` at the repo root. Git and release exports ignore `private/`.
+- **In a separate private repo** choose a `job-search-data/` folder there.
+- **Elsewhere on this machine** choose a folder only your account can read.
 
-All three paths create the exact same structure (`inputs/`, `tracker/`, `instance/`, `applications/`, `outreach/`) with `0700` permissions on `instance/` and `tracker/`. If you ever move or clone your private data repo onto another machine, run `python3 -m job_search_ops rebind-root --instance <new-instance-dir> --map <old-prefix>=<new-prefix>` to update paths and integrity digests cleanly in one command.
+For a new setup, have the agent run this from `Application Discovery/support/` with the full path you chose.
+
+```sh
+python3 -m job_search_ops init-data-dir --dest "/absolute/path/to/job-search-data"
+```
+
+To initialize a new private Git repo on request, add `--git-root /absolute/path/to/parent --git-init`. If you move the data, run `python3 -m job_search_ops rebind-root --instance <new-instance-dir> --map <old-prefix>=<new-prefix>` and verify the new paths before resuming.
 
 ## Reuse an existing setup
 

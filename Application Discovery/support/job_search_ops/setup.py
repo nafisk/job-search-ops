@@ -592,8 +592,15 @@ def render_prompts(config, manifest):
             "Notify on meaningful changes, completion, failure or required user action.\n"
         )}
     if "linkedin" in plan["discovery"]:
-        prompts["main"] += (f"Run [LinkedIn recommendations](<{WORKFLOW_ROOT / 'helpers/linkedin-discovery.md'}>) in the coordinator's selected external browser. "
+        browser = config["_profile"]["source_access"]["authenticated_browser"]
+        session = {"builtin_browser": "internal browser", "chrome": "Chrome session", "edge": "Edge session"}[browser]
+        prompts["main"] += (f"Use the selected {session} for [LinkedIn recommendations](<{WORKFLOW_ROOT / 'helpers/linkedin-discovery.md'}>). "
                             "Record an access gap and continue the independent sources if the signed-in session is unavailable.\n")
+    if "careers_dataset" in plan["discovery"]:
+        prompts["main"] += f"Use [Top 500 boards](<{WORKFLOW_ROOT / 'Careers Dataset/run.md'}>) with the reviewed private list.\n"
+    if {"linkedin", "careers_dataset"} & set(plan["discovery"]):
+        prompts["main"] += (f"For split schedules follow [scheduled intake](<{WORKFLOW_ROOT / 'docs/scheduled.md'}>). "
+                            "Use verified, unconsumed results and flag missing runs instead of repeating completed scans.\n")
     for name, runbook in (("email", "email-discovery.md"), ("portals", "referral-portals.md")):
         if name in plan["chats"]:
             prompts[name] = gate("main") + prefix + (

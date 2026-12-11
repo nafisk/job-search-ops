@@ -12,7 +12,7 @@ In coordinated mode, use the main search profile plus Blind's rating threshold a
 
 ## Reuse saved portal routes
 
-Read `private.refs.blind_search_sources` from the runtime profile. Match the employer and scope. Use the saved `step` order within each route type. Track NYC and eligible U.S. remote separately. [Build or recheck routes](ONBOARDING.md#4-build-reusable-career-urls).
+Read `private.refs.blind_search_sources` from the runtime profile. Match the employer and scope. Use the saved `step` order within each route type. Track each confirmed location and remote work scope separately. [Build or recheck routes](ONBOARDING.md#4-build-reusable-career-urls).
 
 ### Fallback order
 

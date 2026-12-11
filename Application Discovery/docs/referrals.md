@@ -16,11 +16,11 @@ For referral matching alone, the private list and the Jobs **Referral** column a
 
 Run commands from `Application Discovery/support/` after verifying the tracker and before the portal pilot. Coordinate with the central writer for the `referral-setup` claim.
 
-**Excel:** close the workbook and use the verified Node and package paths:
+**Excel** — Close the workbook and use the built-in Python writer.
 
 ```sh
 python3 -m job_search_ops referrals-prepare --config /absolute/private/config.json
-python3 -m job_search_ops referrals-local --config /absolute/private/config.json --node /absolute/runtime/node --node-modules /absolute/runtime/node_modules
+python3 -m job_search_ops referrals-local --config /absolute/private/config.json
 ```
 
 **Google Sheets:** obtain native workbook metadata and complete `Referral Watchlist!A4:E<allocated-row-count>` CellData with `userEnteredValue`. Retain actual requested ranges in `_read_ranges` and `_cell_fields`; use the [snapshot assembler](native-evidence.md). Capture fresh state again before authorization.

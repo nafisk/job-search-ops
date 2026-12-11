@@ -1,14 +1,6 @@
 # Set up Application Discovery
 
-For externally scheduled split collectors, follow [scheduled operations](docs/scheduled.md) for initial checks, collection lanes, monitoring, maintenance and preparation.
-
-Use the full repo, a [compatible Python runtime](docs/tools.md#workflow-requirements), and one of three private data storage paths (scaffolded via `python3 -m job_search_ops init-data-dir`):
-
-1. **New private data repo** (recommended for Git backup & multi-machine sync): `init-data-dir --dest ~/Developer/agent-data/job-search-data --git-root ~/Developer/agent-data --git-init`
-2. **Existing private data repo subfolder**: `init-data-dir --dest /path/to/private-repo/job-search-data`
-3. **Local gitignored folder inside this repo** (simplest single-machine setup): `init-data-dir --dest ./private/job-search-data`
-
-If you move or clone your private data repo onto another machine (such as a 24/7 sandbox PC), run `python3 -m job_search_ops rebind-root --instance <new-instance-dir> --map <old-prefix>=<new-prefix>` to update all paths and integrity digests cleanly.
+For the [video setup](../README.md#set-it-up-with-your-agent), choose **local Excel**, the **four sources** below and **chat reports**. Open the full repo on the host that will run the jobs. Check [Python and tool access](docs/tools.md#workflow-requirements) and [choose a private folder](../ONBOARDING.md#choose-where-your-private-data-lives). Reuse an existing installation when available.
 
 ## Choose your workflow
 
@@ -17,7 +9,7 @@ Reuse saved answers and ask one choice at a time. Select at least one discovery 
 | Choice | Confirm |
 | --- | --- |
 | Discovery | Gmail job alerts, Blind companies, LinkedIn Jobs feeds, Top Tech Careers (`careers_dataset`), or any combination. A referral list adds employer labels and can support searches for named companies. |
-| Tracker | A local Excel path (built-in pure-Python OOXML writer — no Node needed) or the Google account and workbook destination. |
+| Tracker | A private Excel file (Python is enough) or the Google account and workbook destination. |
 | Tracking | Gmail, Calendar, Apple Messages, or off. Confirm scope and the initial window for selected sources. |
 | Timing and reports | Timezone, manual or scheduled runs, and chat, self-email or both. Confirm schedule details and send permission when selected. |
 | Export | Off, local Excel or Google Sheets. The [three-tab export](docs/discovery-export.md) uses a separate workbook. |
@@ -27,30 +19,24 @@ Reuse saved answers and ask one choice at a time. Select at least one discovery 
 
 For discovery, use [résumé intake](docs/resume-intake.md) to confirm experience, preferences and search requirements. Tracking-only setup can skip this.
 
-Set `discovery.coordinated` to `true` for a shared Gmail and Blind search profile. Set `discovery.linkedin` to `true` to add the signed-in LinkedIn Jobs lists, and `discovery.careers_dataset` to `true` to add public JSON ATS board diffing + priority custom portals (see [split collectors & recovery](docs/split-collectors.md)). Set `discovery.portals` to `true` for on-demand portal searches. The private list supports referral labels whether portal searches are enabled or disabled.
+Share your résumé, target roles, locations and limits in the setup chat. Confirm which preferences are strict. The remote backend role and two years of experience in the video are examples.
 
 ## Prepare selected sources
 
-- [Top Tech Careers](<Careers Dataset/run.md>) diffs public JSON ATS boards (Greenhouse, Ashby, Workday, Oracle HCM, Eightfold, Lever, SmartRecruiters) and sweeps priority custom portals.
-- [Split collectors & recovery](docs/split-collectors.md) explains standalone scheduled collectors, shared optimization caches, built-in 6:00 a.m. catch-up recovery, and background ATS board repair.
-- [LinkedIn Jobs](helpers/linkedin-discovery.md) reads job-title links from up to ten pages of each personalized Jobs list in the authorized browser.
+| Source | What to do | How to check it |
+| --- | --- | --- |
+| [Blind companies](<Blind Company Research/ONBOARDING.md>) | Confirm a rating cutoff and choose companies from the historical starter list or your own list. Save their career pages. | Open a saved company page and verify its search filters. |
+| [Top 500](<Careers Dataset/run.md>) | Supply or build a private list of employer job boards with the agent. The repo does not include a current Top 500 list. | Verify the employer and a posting on a configured board. Count missing or blocked boards separately. |
+| [LinkedIn alerts via Gmail](docs/linkedin-alerts.md) | Sign in to LinkedIn in the agent’s **internal browser**. Search by role and location, set daily email alerts to Gmail and connect Gmail MCP. | Verify the mailbox and pull a job link from a real incoming alert. If none has arrived, mark the check pending. |
+| [LinkedIn Jobs](helpers/linkedin-discovery.md) | Use that same signed-in internal browser to read personalized job feeds directly. | Open each available feed and verify a job link. Flag any unavailable feed. |
 
-- [LinkedIn alerts](docs/linkedin-alerts.md) verifies saved searches and Gmail delivery.
-- [Referral setup](docs/referrals.md) covers employer labels and reusable portal searches.
-- [Blind setup](<Blind Company Research/ONBOARDING.md>) covers company selection, ratings and saved career URLs.
+For other setups, select just the sources you need. [Referral searches](docs/referrals.md), application tracking and emailing yourself a report are separate choices.
 
-## Connect only what you need (hard conditional requirements)
+## Verify access
 
-Install or connect **only** the integrations required by the features you turn on — never require Gmail or LinkedIn if a user only runs local Excel + public ATS boards (`blind` / `careers_dataset`) with chat-only reports:
+Verify the [selected tools](docs/tools.md) on the scheduled host. The user signs in. Gmail discovery needs search and read access for the selected mailbox. Only request send access for an explicitly selected self-email report. Do not grant delete, archive or modify access. For public boards with local Excel and chat only, skip Gmail and LinkedIn login.
 
-| Selected Feature | Hard Requirement Before Setup Completes | Required Permissions / Action |
-|---|---|---|
-| **Local Excel (`tracker.provider: "local_xlsx"`)** | **None** (built-in pure-Python OOXML writer; no Node, npm, or third-party Excel packages). | Only needs Python 3.10+ and an owner-only (`0700`) folder. |
-| **Google Sheets (`tracker.provider: "google_sheets"`)** | Google Drive + Sheets connector verified on the host. | Read/write access to the bound tracker workbook. |
-| **Gmail alerts (`discovery.email: true`), Gmail receipt tracking (`tracking.gmail: true`), or self-email (`report.send_opt_in: true`)** | **REQUIRED:** A connected Gmail connector/MCP verified for the exact configured mailbox identity. Block scheduling until connected. | **Read + Search** (`gmail.readonly`) for alerts & receipt tracking; add **Send** (`gmail.send`) **only** when `report.send_opt_in: true`. Never grant delete/archive/modify scopes. |
-| **LinkedIn Jobs (`discovery.linkedin: true`)** | **REQUIRED:** An active signed-in LinkedIn session inside the agent host's internal browser (`preview_*` profile). Block LinkedIn scheduling until sign-in is verified. | Sign in once at `https://www.linkedin.com/login` inside the internal browser preview panel (on headless Linux hosts, open the preview directly inside T3 Code or via remote desktop — signing into standalone Firefox/Chrome will not share cookies with the internal browser). |
-
-Follow [agent setup](docs/agent-setup.md) to verify the [selected tools](docs/tools.md) and show the planned resources. The [operating rules](docs/operations.md) cover setup permissions.
+Follow [agent setup](docs/agent-setup.md) and the [operating rules](docs/operations.md). Keep affected schedules off until the selected accounts, tools and pilot are verified.
 
 ## Give this to your agent
 
@@ -69,7 +55,13 @@ after the pilot. Save my setup summary with the first-run request.
 
 ## Before setup is complete
 
-Verify the tracker, handoffs and pilot by readback. For referral labels, check one match and one unmatched job. Verify any requested schedules after the pilot. Record verified results and pending work in the [private setup summary](../ONBOARDING.md#your-setup-summary).
+Run a small pilot for each selected source. Verify the handoffs, reopen the workbook and compare it with the chat report. Where two sources found the same posting, check for one **Jobs** row and both sightings in **Job Sources**. For referrals, check one match and one unmatched job. Identify any untested steps.
+
+For the video setup, confirm the [four daily runs](docs/scheduled.md#the-four-daily-runs) after the pilot and verify the saved schedules. Record results and gaps in the [private setup summary](../ONBOARDING.md#your-setup-summary).
+
+## Optional prefill
+
+Ask your agent to prepare forms if you want to avoid retyping details such as your name and email. This repo [queues eligible jobs for review](docs/scheduled.md#plan-zero-essay-preparation). Filling a form requires a separately configured browser tool and private preparation instructions. Enable that step explicitly. Use verified answers only, leave essays and missing information for manual review, and **stop before Submit**. You check the answers and submit.
 
 ## Your first run
 

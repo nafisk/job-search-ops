@@ -1,0 +1,203 @@
+1
+00:00:00,000 --> 00:00:02,033
+Let me show you how to set up Job Search Ops.
+
+2
+00:00:02,033 --> 00:00:03,033
+There are three parts.
+
+3
+00:00:03,033 --> 00:00:05,100
+We’ll set your preferences, connect your sources,
+
+4
+00:00:05,100 --> 00:00:07,200
+and follow one job all the way to the application.
+
+5
+00:00:07,200 --> 00:00:09,050
+First, open the project and ask your agent
+
+6
+00:00:09,050 --> 00:00:10,367
+to walk you through onboarding.
+
+7
+00:00:10,367 --> 00:00:12,500
+Choose Application Discovery and local Excel.
+
+8
+00:00:12,500 --> 00:00:15,050
+Share your résumé, target roles and locations in chat
+
+9
+00:00:15,050 --> 00:00:16,600
+so the agent knows what to look for.
+
+10
+00:00:16,600 --> 00:00:18,350
+Then choose where to keep your private profile.
+
+11
+00:00:18,350 --> 00:00:20,067
+Next, let’s connect your sources.
+
+12
+00:00:20,067 --> 00:00:22,567
+Ask your agent to use your preferences in four places.
+
+13
+00:00:22,567 --> 00:00:24,050
+It checks career pages for companies
+
+14
+00:00:24,050 --> 00:00:25,683
+you picked using Blind ratings,
+
+15
+00:00:25,683 --> 00:00:27,967
+and for employers on the Top 500 list.
+
+16
+00:00:27,967 --> 00:00:30,133
+It also reads LinkedIn job alerts in Gmail
+
+17
+00:00:30,133 --> 00:00:32,033
+and searches your LinkedIn feeds directly.
+
+18
+00:00:32,033 --> 00:00:34,550
+Sign in to LinkedIn through your agent’s internal browser,
+
+19
+00:00:34,550 --> 00:00:35,917
+search by role and location,
+
+20
+00:00:35,917 --> 00:00:37,883
+and send daily job alerts to Gmail.
+
+21
+00:00:37,883 --> 00:00:39,800
+To check that your agent can read those alerts,
+
+22
+00:00:39,800 --> 00:00:41,767
+connect Gmail MCP and ask it
+
+23
+00:00:41,767 --> 00:00:42,883
+to pull a link from one of them.
+
+24
+00:00:42,883 --> 00:00:45,317
+Once your test run passes, set this daily schedule.
+
+25
+00:00:45,317 --> 00:00:48,067
+Your agent checks LinkedIn at 5 PM and 5 AM
+
+26
+00:00:48,067 --> 00:00:49,533
+so you catch new openings sooner.
+
+27
+00:00:49,533 --> 00:00:52,067
+At 4 AM, it scans the Top 500.
+
+28
+00:00:52,067 --> 00:00:54,350
+At six, it adds the Blind and Gmail results
+
+29
+00:00:54,350 --> 00:00:55,617
+and brings everything together.
+
+30
+00:00:55,617 --> 00:00:56,883
+That happens in the background,
+
+31
+00:00:56,883 --> 00:00:58,883
+so your shortlist is ready when you open chat.
+
+32
+00:00:58,883 --> 00:01:00,700
+So how does a job become an application?
+
+33
+00:01:00,700 --> 00:01:02,683
+Say the morning scan finds this backend role
+
+34
+00:01:02,683 --> 00:01:04,083
+on a company’s careers page.
+
+35
+00:01:04,083 --> 00:01:06,283
+It’s remote and asks for two years of experience,
+
+36
+00:01:06,283 --> 00:01:07,883
+so it matches the profile we set up.
+
+37
+00:01:07,883 --> 00:01:09,700
+What if LinkedIn and Gmail found it too?
+
+38
+00:01:09,700 --> 00:01:11,883
+At six, the coordinator checks the job ID
+
+39
+00:01:11,883 --> 00:01:13,883
+so all three links land in one Excel row.
+
+40
+00:01:13,883 --> 00:01:15,183
+It reopens the workbook to make sure
+
+41
+00:01:15,183 --> 00:01:16,033
+the row was saved,
+
+42
+00:01:16,033 --> 00:01:17,450
+then shows you the match in chat,
+
+43
+00:01:17,450 --> 00:01:19,050
+along with any sources it couldn’t check.
+
+44
+00:01:19,050 --> 00:01:20,650
+Turn on prefill so you don’t have to
+
+45
+00:01:20,650 --> 00:01:22,617
+retype your details for every application.
+
+46
+00:01:22,617 --> 00:01:24,767
+Your agent fills in things like your name and email,
+
+47
+00:01:24,767 --> 00:01:26,000
+and you review the answers.
+
+48
+00:01:26,000 --> 00:01:27,483
+So that’s how it all comes together.
+
+49
+00:01:27,483 --> 00:01:28,833
+You set your preferences once,
+
+50
+00:01:28,833 --> 00:01:30,583
+and three links become one application,
+
+51
+00:01:30,583 --> 00:01:31,983
+ready for you to check and submit.

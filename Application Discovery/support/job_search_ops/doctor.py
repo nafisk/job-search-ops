@@ -80,6 +80,10 @@ def _selected(config, selector):
 def workflow_scope(config, workflow=None):
     """Scope source-producer readiness independently of the central writer."""
     plan = execution_plan(config)
+    # Older saved plans group all local Excel work under artifact_tool. Keep
+    # their integrity checks stable but probe Node only for explicit legacy use.
+    plan["selectors"]["artifact_tool"] = (config["adapters"]["spreadsheet_templates"] == "artifact_tool"
+                                           or config["modules"]["excel_export"])
     require(workflow in (None, "main", "blind"), "workflow", "unknown readiness scope")
     if workflow == "blind":
         require(config["modules"]["blind"], "workflow", "rated-company source is disabled")
@@ -127,7 +131,7 @@ def local_probes(config):
         result["python"]["timezone_available"] = True
     except Exception:
         result["python"].update(installed=False, timezone_available=False)
-    for name in (["node"] if execution_plan(config)["selectors"]["artifact_tool"] else []):
+    for name in (["node"] if workflow_scope(config)["selectors"]["artifact_tool"] else []):
         path = shutil.which(name)
         result[name] = {"installed": path is not None, "path": path, "version": None}
     return result

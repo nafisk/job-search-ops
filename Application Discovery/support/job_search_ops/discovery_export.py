@@ -97,7 +97,7 @@ def _posting_tabs(base, workbook_id, timezone):
     findings = {source: {} for source in TABS}
     for packet in _accepted_packets(base, workbook_id):
         source = packet["source"]
-        if source == "linkedin":
+        if source not in TABS:
             # The optional export template covers alerts, rated companies and referrals.
             continue
         for job in packet["jobs"]:

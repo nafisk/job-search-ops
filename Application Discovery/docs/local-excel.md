@@ -3,7 +3,7 @@
 > **Required when selected:** Python 3.10+ and a private `.xlsx` path. No Node or third-party Excel packages are required (the built-in pure-Python OOXML writer handles cell edits, native hyperlinks, hidden columns, and summary recalculation directly).
 > **Computer use:** None for workbook writes. Keep the file closed in other apps during a write.
 
-Set `tracker.provider` to `local_xlsx` and choose a stable, absolute workbook path during [onboarding](../ONBOARDING.md) — either inside your private data repository (`<DATA_ROOT>/tracker/Job Tracker.xlsx`) or inside the gitignored `private/` folder. All selected sources share that workbook. Keep settings and run history in the `0700` installation directory.
+Set `tracker.provider` to `local_xlsx` and choose a stable, absolute workbook path during [onboarding](../ONBOARDING.md) in the [chosen private location](../../ONBOARDING.md#choose-where-your-private-data-lives), for example `<DATA_ROOT>/tracker/Job Tracker.xlsx`. All selected sources share that workbook. Keep settings and run history in the `0700` installation directory.
 
 The built-in pure-Python OOXML writer applies planned edits directly to worksheet XML, restores native `Jobs` hyperlink relationships, keeps the `Job Key` column hidden, recalculates the `Daily Summary` formula cache, and independently reopens and verifies every saved byte. (An optional `--node` / `--node-modules` flag remains available only for legacy `@oai/artifact-tool` compatibility.)
 
@@ -67,6 +67,6 @@ Read the private accepted aliases using [role-state](tracking.md#save-to-google-
 
 ## Save proof and recovery
 
-The writer exports a sibling candidate file, reopens it with artifact-tool, and independently reads the actual OOXML. It compares planned values, role-specific links, all other cell contents, untouched cell formatting, frozen panes, merged cells and column widths/visibility. It keeps a backup, checks the original file again, atomically replaces it, and verifies the final bytes before recording success. Literal text beginning with `=` stays literal text. ISO-looking evidence text uses constant-text formulas to prevent automatic date conversion; the exact original text and saved formula result are both checked. Ordinary job dates remain numeric Excel dates.
+The writer saves a candidate beside the original and reopens it to verify the workbook XML. It compares planned values, role-specific links, all other cell contents, untouched cell formatting, frozen panes, merged cells and column widths/visibility. It keeps a backup, checks the original file again, atomically replaces it, and verifies the final bytes before recording success. Literal text beginning with `=` stays literal text. ISO-looking evidence text uses constant-text formulas to prevent automatic date conversion; the exact original text and saved formula result are both checked. Ordinary job dates remain numeric Excel dates.
 
 For an interrupted save or receipt, follow [local Excel recovery](upgrade-and-recovery.md#uncertain-local-excel-write).

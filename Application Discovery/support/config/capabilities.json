@@ -357,7 +357,7 @@
         "authenticated_browser"
       ],
       "required_stage": "operation_verified",
-      "provider": "Chrome/Edge through supported browser bridge",
+      "provider": "Internal browser or an explicitly selected Chrome/Edge session through the supported browser bridge",
       "verification_operations": [
         "browser_inventory",
         "account_identity",
@@ -368,7 +368,7 @@
       ],
       "packages": [],
       "executables": [],
-      "setup": "For selected authenticated job access or separately requested manual application/recruiter work, verify the supported browser bridge, session and expected identity. Public research and native Gmail do not themselves require authenticated Chrome. LinkedIn alert onboarding verifies its signed-in setup separately.",
+      "setup": "For selected authenticated job access or separately requested manual application/recruiter work, verify the supported browser bridge, session and expected identity. For the walkthrough verify LinkedIn in the internal browser. Public research and native Gmail alone need no authenticated browser. LinkedIn alert onboarding verifies its signed-in setup separately.",
       "limits": [
         "No autofill, uploads or submission."
       ],
@@ -461,7 +461,7 @@
       "executables": [
         "node"
       ],
-      "setup": "Core Simplify decoding uses Python zlib. Verify a compatible Node runtime for local Excel storage or optional artifact rebuild/export. Pure Python toolkit tests do not need Node.",
+      "setup": "Core Simplify decoding uses Python zlib. Verify Node for the optional legacy spreadsheet tools only. The standard local tracker uses Python.",
       "limits": [],
       "permitted_effects": [
         "read"
@@ -492,7 +492,7 @@
         "runtime-provided @oai/walnut"
       ],
       "executables": [],
-      "setup": "Use the verified spreadsheet runtime for local Excel storage or optional rebuild/export. Never install the private artifact package from npm. Local Excel can serve as the main jobs tracker.",
+      "setup": "Use this runtime only for explicitly selected legacy spreadsheet tools. Never install the private artifact package from npm.",
       "limits": [
         "Recorded audit version 2.8.99 is not a universal minimum.",
         "Prebuilt template/native Sheets daily operations do not need rebuild tooling."

@@ -19,9 +19,9 @@ The package check rejects unlisted files and symlinks, tolerates but excludes no
 relationships and unused shared strings to catch hidden or deleted content;
 unreviewed extra parts are rejected. These checks use explicit validation and remain
 active with `python -O`, `python -OO` and `PYTHONOPTIMIZE`. This complements human review of changed
-release assets. Setup starts from this existing workbook. Rebuild it only if needed. Google setup imports it and installs open-ended summary formulas. Local setup imports and saves it through the selected spreadsheet runtime, then verifies the actual private file.
+release assets. Setup starts from this existing workbook. Rebuild it only if needed. Google setup imports it and installs open-ended summary formulas. Local setup uses the Python writer and reopens the saved file.
 
-For Excel integration checks with an alternate runtime, set `JOB_SEARCH_TEST_NODE` and `JOB_SEARCH_TEST_NODE_MODULES` to the verified absolute runtime paths.
+The standard tests use the built-in Excel writer. To check the optional legacy writer separately, supply verified `--node` and `--node-modules` paths to a local workbook command in a disposable installation.
 
 ## Before sharing an export or clone
 
@@ -35,7 +35,7 @@ python3 -B scripts/export_release.py /absolute/output/job-search-ops.zip
 
 The destination must be new and outside the repository. The exporter skips the checkout's `private/` directory and rejects Git-tracked files there. Elsewhere, it refuses unexpected files, packages only reviewed paths and verifies the extracted archive. It prints the ZIP hash and file count. It does not commit, publish or change live state.
 
-Extract that archive into a separate folder and run all local checks **from the extracted copy**. Exercise fictional setup outside it: Excel + rated targets/manual/chat, Google + email/portals, and tracking-only choices. Confirm unselected tools stay absent, missing live evidence stays unready, manual mode proposes no schedules and starter ratings retain historical/unknown-date provenance. Check the new preference, referral and tracking procedures. Fixtures cannot certify live behavior.
+Extract that archive into a separate folder and run all local checks **from the extracted copy**. Exercise fictional setups outside it, including the four-source video setup with local Excel, rated targets with manual chat, Google with email and portals, and tracking-only choices. Confirm unselected tools stay absent, missing live evidence stays unready, manual mode proposes no schedules and starter ratings retain historical/unknown-date provenance. Check the new preference, referral and tracking procedures. Fixtures cannot certify live behavior.
 
 For a clone release, include the intended inventory in a reviewed commit and publish it before sharing its clone URL. Preserve unrelated user edits. Test a separate clone of that exact commit using the same steps; do not describe an untracked working tree as clone-ready.
 

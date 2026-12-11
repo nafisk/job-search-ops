@@ -13,16 +13,19 @@ Version two makes each branch explicit:
 | Setting | Selection |
 | --- | --- |
 | `tracker.provider` | `google_sheets` or `local_xlsx`. |
-| `tracker.path` | Null for Google. Local Excel uses an absolute `.xlsx` path in the private instance or in a separate owner-only workbook folder outside the repo. |
+| `tracker.path` | Null for Google. Local Excel uses an absolute `.xlsx` path in the private instance or another owner-only workbook folder in the [chosen private location](../../../ONBOARDING.md#choose-where-your-private-data-lives). |
 | `discovery.email`, `discovery.portals` | Select email alerts and referral portal research independently. |
-| `discovery.linkedin` | Optional. Read personalized LinkedIn Jobs recommendations in the coordinator's selected signed-in browser. Omitted settings keep this source off. |
-| `discovery.coordinated` | Use one search profile for selected Gmail alerts, LinkedIn recommendations and Blind research. Run selected referral portals on request. |
+| `discovery.linkedin` | Optional. Read the signed-in Jobs feeds. For the walkthrough use the internal browser described below. |
+| `discovery.careers_dataset` | Optional. Check the [private Top 500 board list](<../../Careers Dataset/run.md>). |
+| `discovery.coordinated` | Use one search profile for selected Gmail alerts, LinkedIn feeds, Top 500 boards and Blind research. Run selected referral portals on request. |
 | `modules.blind` | Choose rated-company discovery separately. |
 | `tracking.gmail`, `modules.calendar`, `modules.messages` | Independently choose tracking sources. None is inferred from discovery. |
 | `tracker_admission` | Optional [tracker save rule](../../docs/handoffs.md#tracker-admission). Applies the same stated-years and level gate to all selected discovery sources. |
 | `modules.main` | True: the central coordinator owns the selected tracker and report. |
 | `schedules.main`, `schedules.blind` | Enable only the schedules requested. Disabled times may be null. |
 | `report` | Chat by default. Use `email` for self-email or `both` for chat and self-email. Either email choice requires a named recipient and explicit send opt-in. |
+
+For the [video setup](../../docs/agent-setup.md#1-establish-the-selected-workflow), set `source_access.authenticated_browser` to `builtin_browser` in the version-two profile. Set `integrations.browser.enabled` and `required` to true. Use the actual host connection reference and expected identity. Verify the session before scheduling. Existing `chrome` and `edge` choices remain supported. Never copy browser credentials.
 
 At least one discovery or tracking source is selected. A tracking-only setup has
 one central chat and no discovery helpers. Other setups create only their
@@ -48,8 +51,7 @@ Profile version two allows null `account_identity` and `report_recipient` when
 unused. Selected Google access requires its account identity, and self-email
 requires its recipient. Runtime profiles make unselected integrations inert.
 
-Keep the private runtime instance outside the checkout. Résumés, profile references
-and private source lists can live under the checkout's ignored `private/` directory.
+Keep the private instance, résumé and inputs outside the checkout or under its ignored `private/` directory.
 The instance parent must already exist. Initialization creates owner-only files
 and directories. Symlinks, parent
 traversal, substitutions and URLs are not private path syntax. Existing state is

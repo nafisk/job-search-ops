@@ -377,9 +377,13 @@
           "type": "boolean",
           "description": "Read personalized Jobs recommendations from the selected signed-in browser."
         },
+        "careers_dataset": {
+          "type": "boolean",
+          "description": "Check the configured Top 500 employer boards."
+        },
         "coordinated": {
           "type": "boolean",
-          "description": "Run selected email, LinkedIn recommendation and Blind sources together. Referral portal searches are on demand."
+          "description": "Combine selected email, LinkedIn, Top 500 and Blind sources. Referral portal searches are on demand."
         }
       },
       "required": [

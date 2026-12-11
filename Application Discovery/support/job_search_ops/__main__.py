@@ -35,7 +35,6 @@ def parser():
     command("referrals-authorize", "Check fresh Google watchlist before the exact seed write", ("config", "snapshot"))
     p = command("referrals-commit", "Verify saved referral rows before publishing their registry", ("config",))
     p.add_argument("--snapshot", help="Required native Google readback; local reads its bound workbook")
-    command("referrals-local", "Seed and verify the selected private Excel watchlist", ("config", "node", "node-modules"))
     command("tracking-review", "Review exact Google job identities and current manual fields", ("workbook", "snapshot"))
     p = command("tracking-prepare", "Prepare an evidence-backed Google tracking change journal", ("root", "workbook", "snapshot", "plan"))
     p.add_argument("--owner", default="central")
@@ -55,7 +54,8 @@ def parser():
     p = command("schedule-plan", "Prepare only selected schedules after verified first passes", ("config",))
     p.add_argument("--evidence")
     p.add_argument("--workflow", choices=("main", "blind"), help="Prepare only this workflow’s schedule")
-    for name, description in (("local-init", "Create and verify the selected private Excel tracker"),
+    for name, description in (("referrals-local", "Seed and verify the selected private Excel watchlist"),
+                              ("local-init", "Create and verify the selected private Excel tracker"),
                               ("local-sync", "Merge queued discoveries into the selected private Excel tracker"),
                               ("local-update", "Apply an evidence-backed tracking update to the selected private Excel tracker")):
         p = command(name, description, ("config",))

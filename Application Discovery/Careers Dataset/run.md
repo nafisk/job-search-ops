@@ -2,10 +2,16 @@
 
 Run this collector on an independent schedule (for example, 4:00 a.m. local time) so its staged packet is ready before the daily combined coordinator run. All paths resolve from the active installation's `config.json` and `<DATA_ROOT>/inputs/`.
 
+## Set up the Top 500 list
+
+The name refers to your employer list. The repo includes the collector, and you supply the list or build it with your agent. Save it privately as `<DATA_ROOT>/inputs/top-500-ats-boards.json`. Use a JSON array with one object per employer. Include `company`, `provider` and the verified public `api_url` for each supported board. Use the employer’s official careers site to verify the route. Never guess a URL.
+
+Keep reviewed custom sites in `inputs/top-500-fallback-routes.csv` if needed. Check one board and its posting links in the pilot. Report the number of employers configured, successfully checked and missed. A smaller list covers only those employers.
+
 ## Ownership & Safety Boundaries
 
 - **Discovery only:** Never submit applications, send outreach, mutate mail, send email, or write the shared tracker workbook directly.
-- **Sole workbook writer:** The daily coordinator alone owns the queue, workbook writes, checkpoints, consumed run IDs, and the combined morning brief + companion email.
+- **Sole workbook writer:** The daily coordinator alone owns the queue, workbook writes, checkpoints, consumed run IDs, and the combined morning brief and any opted-in companion email.
 - **Clean chat output:** Post one concise final message listing only newly staged unapplied matches (`- Company · [Job Title](https://example.org/jobs/123)`), any held possible-prior-application roles, and a short `**Blocked:**` note only if something actually failed. Keep counts, cache stats, repairs, and artifact paths in private run evidence.
 
 ## Execution Flow
@@ -37,10 +43,10 @@ If `<DATA_ROOT>/inputs/top-500-fallback-routes.csv` includes priority custom por
 
 ### 4. Seen Cache, Qualification & Applied Check
 1. Run `seen-cache-check` on all surviving Tier 1 + Tier 2 candidates to skip postings already judged under the active policy version.
-2. Open full job descriptions only for uncached candidates, screen strictly against `state/approved-policies.json` and the installation's `screening.md`, and update `state/seen-postings-cache.json` via `seen-cache-update`.
+2. Open full job descriptions only for uncached candidates, screen strictly against `state/approved-policies.json` and the [screening guide](../support/toolkit/SCREENING.md), and update `state/seen-postings-cache.json` via `seen-cache-update`.
 3. Filter out already-applied roles:
    - Run `applied-cache-sync-workbook`, `applied-cache-sync-ledger` (if an application ledger exists), and `applied-cache-check`.
-   - Perform one bounded incremental read-only mail check for recent application receipts since `last_gmail_sync_at`, update `applied-cache-update`, and exclude confirmed already-applied roles (marking them `already_applied` in `seen-cache-update`). Hold ambiguous company-only hits separately for user verification.
+   - Only if receipt tracking is enabled, perform one bounded incremental read-only mail check for recent application receipts since `last_gmail_sync_at`, update `applied-cache-update`, and exclude confirmed already-applied roles (marking them `already_applied` in `seen-cache-update`). Hold ambiguous company-only hits separately for user verification.
 
 ### 5. Validate & Stage Handoff Packet
 1. Write `<instance_root>/staging/careers_dataset/runs/<run_id>/source-packet.json` with `source: "careers_dataset"`, matching `policy.version`, and verified non-empty `level` on every job.

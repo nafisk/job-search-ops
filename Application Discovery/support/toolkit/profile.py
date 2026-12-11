@@ -171,7 +171,11 @@ def validate_profile(profile, profile_path):
     require(access["google"] == "connector_only", "source_access.google", "only connector access supported")
     require(access["public_portals"] == ["background", "builtin_browser"], "source_access.public_portals", "expected background then built-in browser")
     for field in ("authenticated_browser", "email_job_browser"):
-        require(access[field] in ("chrome", "edge"), f"source_access.{field}", "requires supported external browser")
+        if field == "authenticated_browser" and access[field] == "builtin_browser":
+            require(profile["schema_version"] == 2 and integrations.get("browser", {}).get("required") is True,
+                    f"source_access.{field}", "internal browser requires a version-two profile and required browser integration")
+        else:
+            require(access[field] in ("chrome", "edge"), f"source_access.{field}", "requires supported external browser")
     integer(access["read_attempts"], "source_access.read_attempts")
     private = profile["private"]
     fields(private, "state_root refs", "private")
