@@ -5,6 +5,7 @@ Application Discovery/Blind Company Research/ONBOARDING.md
 Application Discovery/Blind Company Research/README.md
 Application Discovery/Blind Company Research/blind-companies.json
 Application Discovery/Blind Company Research/run.md
+Application Discovery/Careers Dataset/run.md
 Application Discovery/ONBOARDING.md
 Application Discovery/README.md
 Application Discovery/docs/agent-setup.md
@@ -20,8 +21,10 @@ Application Discovery/docs/preferences.md
 Application Discovery/docs/referrals.md
 Application Discovery/docs/report.md
 Application Discovery/docs/resume-intake.md
+Application Discovery/docs/scheduled.md
 Application Discovery/docs/sheets-protocol.md
 Application Discovery/docs/source-map.md
+Application Discovery/docs/split-collectors.md
 Application Discovery/docs/tools.md
 Application Discovery/docs/tracking.md
 Application Discovery/docs/upgrade-and-recovery.md
@@ -46,16 +49,26 @@ Application Discovery/support/config/legacy/installation.json
 Application Discovery/support/config/legacy/profile.json
 Application Discovery/support/job_search_ops/__init__.py
 Application Discovery/support/job_search_ops/__main__.py
+Application Discovery/support/job_search_ops/applied_cache.py
+Application Discovery/support/job_search_ops/ats_fetcher.py
+Application Discovery/support/job_search_ops/ats_repair.py
 Application Discovery/support/job_search_ops/bootstrap.py
 Application Discovery/support/job_search_ops/config.py
+Application Discovery/support/job_search_ops/cooloff.py
+Application Discovery/support/job_search_ops/dashboard.py
+Application Discovery/support/job_search_ops/data_repo.py
 Application Discovery/support/job_search_ops/discovery_export.py
 Application Discovery/support/job_search_ops/doctor.py
 Application Discovery/support/job_search_ops/google_tracking.py
 Application Discovery/support/job_search_ops/host_evidence.py
 Application Discovery/support/job_search_ops/local_excel.py
+Application Discovery/support/job_search_ops/operations.py
 Application Discovery/support/job_search_ops/preferences.py
+Application Discovery/support/job_search_ops/prefilter.py
 Application Discovery/support/job_search_ops/queue.py
 Application Discovery/support/job_search_ops/referrals.py
+Application Discovery/support/job_search_ops/report_helpers.py
+Application Discovery/support/job_search_ops/seen_cache.py
 Application Discovery/support/job_search_ops/setup.py
 Application Discovery/support/job_search_ops/sheets.py
 Application Discovery/support/job_search_ops/snapshots.py
@@ -66,6 +79,8 @@ Application Discovery/support/scripts/verify_release.py
 Application Discovery/support/tests/test_execution_gates.py
 Application Discovery/support/tests/test_local_excel.py
 Application Discovery/support/tests/test_native_bridge.py
+Application Discovery/support/tests/test_operations.py
+Application Discovery/support/tests/test_optimizations.py
 Application Discovery/support/tests/test_pipeline.py
 Application Discovery/support/tests/test_preferences.py
 Application Discovery/support/tests/test_referrals.py

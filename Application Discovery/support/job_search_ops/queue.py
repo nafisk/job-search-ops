@@ -346,7 +346,8 @@ def validate_policy(base, packet):
             level = job.get("level", "").strip().casefold()
             if level in {"", "unknown", "unclear", "unconfirmed"}:
                 raise ProtocolError("Tracker admission requires a verified level")
-            if any(re.search(r"\b" + re.escape(term.strip().casefold()) + r"\b", level)
+            if any(re.search(r"\b" + re.escape(term.strip().casefold()) + r"\b", value)
+                   for value in (level, job["title"].casefold())
                    for term in admission["excluded_levels"]):
                 raise ProtocolError("Reviewed level is excluded by tracker admission")
     return policy

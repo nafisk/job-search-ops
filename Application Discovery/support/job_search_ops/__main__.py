@@ -107,8 +107,20 @@ def parser():
     p.add_argument("--blocklist")
     p.add_argument("--no-filter-applied", action="store_true")
     command("verify-brief", "Verify chat/plain/HTML parity, snapshot hash, and recipient before sending", ("config", "out-dir", "verified-rows"))
+    command("check-install", "Check approved bindings and generated configuration", ("config",))
+    p = command("run-status", "Record private stage results for one scheduled attempt", ("root","source","run-id","slot"))
+    p.add_argument("--stage", action="append", default=[])
+    p.add_argument("--finish", action="store_true")
+    command("ops-dashboard", "Refresh private HTML and local source analytics", ("config","as-of"))
+    p = command("prep-plan", "Reconcile the preparation review queue", ("config","run-id","as-of"))
+    p.add_argument("--decisions")
+    p = command("freshness", "List stale URLs or record exact employer evidence", ("config","as-of"))
+    p.add_argument("--observations")
+    p.add_argument("--limit", type=int, default=20)
     command("metrics-log", "Append one run health record to evidence/metrics.jsonl", ("root", "entry"))
     p = command("ats-diff", "Concurrently fetch public ATS JSON boards and emit only new pre-filtered postings", ("config", "sources"))
+    p.add_argument("--lane", choices=("all", "fast", "paced"), default="all")
+    p.add_argument("--cache-minutes", type=int, default=0)
     p.add_argument("--no-snapshot-update", action="store_true")
     p.add_argument("--no-prefilter", action="store_true")
     p.add_argument("--max-workers", type=int, default=10)
@@ -188,6 +200,22 @@ def run_command(args):
         from .preferences import apply_preferences
         return apply_preferences(args.config, read_json(args.plan), args.expected_digest), 0
     config = load_config(args.config) if hasattr(args, "config") else None
+    if name == "run-status":
+        from .operations import record
+        return record(args.root, args.source, args.run_id, args.slot, args.stage, args.finish), 0
+    if name == "check-install":
+        from .operations import check_install
+        result = check_install(config)
+        return result, 0 if result["ready"] else 2
+    if name in {"ops-dashboard", "prep-plan", "freshness"}:
+        import datetime
+        from . import operations, dashboard
+        day = datetime.date.fromisoformat(args.as_of)
+        if name == "ops-dashboard":
+            return dashboard.write(config, day), 0
+        if name == "freshness":
+            return operations.freshness(config, day, read_json(args.observations) if args.observations else (), args.limit), 0
+        return operations.prep_plan(config, args.run_id, day, read_json(args.decisions) if args.decisions else ()), 0
     if name == "doctor":
         from .doctor import run_doctor
         result = run_doctor(config, load_evidence(args.evidence) if args.evidence else (), verify,
@@ -279,7 +307,7 @@ def run_command(args):
                                               run_prefilter=not args.no_prefilter,
                                               snapshot_file=args.snapshot_file,
                                               health_file=args.health_file,
-                                              max_pages=args.max_pages)
+                                              max_pages=args.max_pages, lane=args.lane, cache_minutes=args.cache_minutes)
         else: raise ConfigError("command: unsupported setup operation")
         return result, 0
     if name == "discovery-export-merge-status":

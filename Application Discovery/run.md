@@ -23,6 +23,7 @@ If a preference change holds the workflow, follow the [manual pilot procedure](d
 
    After the save, [export accepted jobs](docs/discovery-export.md) if a destination is configured. For an export-only request, use that guide directly. Report export failures alongside the tracker outcome.
 5. **Report verified results.** Follow the [brief and delivery steps](docs/report.md). Use `render-brief` (which enforces the final applied/skipped/cooloff check, tags ambiguous Gmail matches cleanly, and can include still-unapplied prior rows) and `verify-brief`, with compact filters and public links for saved jobs. Include selected tracking updates and surface actionable gaps separately. The saved notification preference controls quiet scheduled runs. Report actionable failures and decisions even when there are no new jobs. Confirm delivery against the frozen brief before advancing the baseline.
+6. **Preparation when explicitly configured.** Follow [scheduled operations](docs/scheduled.md) and the private preparation guide after verifying chat and tracker readback. Keep email delivery independent. Retain overflow for subsequent review, require fresh identity and eligibility checks, and pause before submission.
 
 ## Continue safely after gaps
 

@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
+import gzip
+import os
+import tempfile
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import html
 import json
 from pathlib import Path
@@ -97,7 +101,7 @@ def _http_json(url, *, method="GET", body=None, timeout=15, retries=2):
         headers["Content-Type"] = "application/json"
     bucket, limit, min_gap = _rate_bucket(url)
     is_workday = bool(bucket and bucket.startswith("workday:"))
-    effective_retries = max(retries, 3) if is_workday else retries
+    effective_retries = min(retries, 2)  # Three total attempts including the first request.
     sem = None
     if bucket:
         with _SHARD_LOCK:
@@ -119,6 +123,8 @@ def _http_json(url, *, method="GET", body=None, timeout=15, retries=2):
                             wait = target - now_m
                         if wait <= 0:
                             break
+                        if wait > 35:
+                            raise urllib.error.HTTPError(url, 429, "Provider cooldown pending", {}, None)
                         time.sleep(wait)
                 req = urllib.request.Request(url, data=data, headers=headers, method=method)
                 with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
@@ -131,20 +137,27 @@ def _http_json(url, *, method="GET", body=None, timeout=15, retries=2):
                     sem.release()
         except urllib.error.HTTPError as exc:
             last_exc = exc
-            if exc.code in {429, 502, 503, 504} and attempt < effective_retries:
+            if exc.reason == "Provider cooldown pending":
+                raise
+            if exc.code in {429, 502, 503, 504}:
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 default_backoff = (10.0 * (attempt + 1)) if (is_workday and exc.code == 429) else (2.5 * (attempt + 1))
                 try:
-                    sleep_s = min(35.0, max(1.0, float(retry_after))) if retry_after else default_backoff
+                    sleep_s = max(1.0, float(retry_after)) if retry_after else default_backoff
                 except ValueError:
-                    sleep_s = default_backoff
+                    try:
+                        sleep_s = max(1.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+                    except (ValueError, TypeError, OverflowError):
+                        sleep_s = default_backoff
                 if bucket and exc.code == 429:
                     with _SHARD_LOCK:
                         _SHARD_COOLDOWN_UNTIL[bucket] = max(
                             _SHARD_COOLDOWN_UNTIL.get(bucket, 0.0),
                             time.monotonic() + sleep_s,
                         )
-                else:
+                if sleep_s > 35 or attempt >= effective_retries:
+                    raise
+                if not bucket or exc.code != 429:
                     time.sleep(sleep_s)
                 continue
             raise
@@ -771,6 +784,40 @@ def _merge_snapshot_ids(provider, prior_ids, live_ids):
     return merged[:WINDOWED_HISTORY_CAP]
 
 
+def _fetch_cached(root, route, ttl, **kwargs):
+    # Only stateless full inventories can be safely shared. Never cache a failure or empty parse.
+    if not ttl or route["provider"] not in {"greenhouse", "ashby", "lever"}:
+        return fetch_one_route(route, **kwargs)
+    key = q.digest([1, route["company_key"], route["provider"], route["api_url"]])
+    folder = root / "staging" / "board-cache"
+    if folder.is_symlink() or folder.parent.is_symlink():
+        raise q.ProtocolError("Unexpected cache symlink")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / (key + ".json.gz")
+    if path.is_file() and not path.is_symlink():
+        try:
+            with gzip.open(path, "rt") as stream:
+                data = json.load(stream)
+            age = time.time() - data["fetched_at"]
+            if 0 <= age < ttl * 60 and data["key"] == key and data["jobs"]:
+                jobs = [dict(j, company=route["company"], rating=route.get("rating")) for j in data["jobs"]]
+                return dict(route, ok=True, jobs=jobs, http_status=200, elapsed_ms=0, cache_age_seconds=int(age),
+                            total_jobs=len(jobs), board_total=len(jobs))
+        except (ValueError, TypeError, KeyError, EOFError, OSError):
+            pass  # Discard corrupt cache and obtain a live inventory.
+    result = fetch_one_route(route, **kwargs)
+    if result["ok"] and result["jobs"]:
+        fd, tmp = tempfile.mkstemp(dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=1) as stream:
+                    stream.write(q.canonical({"key": key, "jobs": result["jobs"], "fetched_at": time.time()}).encode())
+            os.replace(tmp, path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    return result
+
+
 def run_ats_diff(
     config_path_or_obj,
     sources_path,
@@ -782,11 +829,18 @@ def run_ats_diff(
     snapshot_file=SNAPSHOT_FILE,
     health_file=HEALTH_FILE,
     max_pages=None,
+    lane="all", cache_minutes=0,
 ):
     """Fetch all supported public ATS routes concurrently and emit only new/changed jobs."""
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
     root = Path(config["instance_root"])
     routes, fallback_companies = load_board_routes(sources_path)
+    if lane not in ("all", "fast", "paced") or not 0 <= cache_minutes <= 180:
+        raise q.ProtocolError("Invalid board lane or cache duration")
+    if lane != "all":
+        routes = [r for r in routes if (r["provider"] in {"workday", "eightfold"}) == (lane == "paced")]
+        if lane == "paced":
+            fallback_companies = []
     started = time.monotonic()
 
     # Read prior snapshot and health before fetching so windowed feeds early-stop and quarantined routes circuit-break
@@ -818,9 +872,8 @@ def run_ats_diff(
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 20))) as pool:
         futures = [
             pool.submit(
-                fetch_one_route,
-                route,
-                timeout,
+                _fetch_cached, root, route, cache_minutes,
+                timeout=timeout,
                 seen_ids=set(prior_lookup.get(route["company_key"], {}).get("job_ids", [])),
                 max_pages=max_pages,
             )
@@ -966,6 +1019,8 @@ def run_ats_diff(
         "schema_version": 1,
         "checked_at": now_iso,
         "elapsed_seconds": round(time.monotonic() - started, 2),
+        "lane": lane,
+        "cache_age_seconds": {r["company_key"]: r["cache_age_seconds"] for r in results if "cache_age_seconds" in r},
         "routes_attempted": len(active_routes),
         "routes_quarantined_skipped": len(quarantined_skipped),
         "routes_succeeded": ok_count,

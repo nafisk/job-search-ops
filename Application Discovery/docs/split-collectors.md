@@ -1,5 +1,7 @@
 # Split-Source Collectors & Daily Coordinator Recovery
 
+For externally scheduled split collectors, follow [scheduled operations](scheduled.md) for initial checks, collection lanes, monitoring, maintenance and preparation.
+
 Independent staged collectors (for example, 4:00 a.m. Top Tech Careers and 5:00 a.m. / 5:00 p.m. LinkedIn Jobs) run outside the 6:00 a.m. daily coordinator while sharing the same `<instance_root>/state/` caches and keeping the daily coordinator as the **sole writer** of the tracker workbook.
 
 ## Shared Optimization Caches (`<instance_root>/state/`)

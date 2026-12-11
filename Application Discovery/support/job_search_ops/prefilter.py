@@ -52,6 +52,8 @@ NON_ENG_TITLE_PATTERNS = tuple(
         r"\bexecutive assistant\b",
         r"\bnurse\b",
         r"\bphysician\b",
+        # Exact occupations only. Do not discard software work on retail or logistics products.
+        r"^(?:target security specialist|retail sales associate|(?:online )?grocery (?:pick[- ]?up )?clerk|car detailer|jewelry[/ ]sales specialist|truck driver(?: - cdl class [ab](?: - penske logistics)?)?)$",
         # Narrow anchored frontline/retail/warehouse occupations
         r"^(?:(?:seasonal|hourly|full[- ]?time|part[- ]?time|temporary|temp)\s+)*(?:retail associate|warehouse worker|package handler|cashier|delivery driver|store associate|fulfillment associate|stock clerk|grocery clerk|forklift operator)\b",
     )

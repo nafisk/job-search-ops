@@ -1,5 +1,7 @@
 # Set up Application Discovery
 
+For externally scheduled split collectors, follow [scheduled operations](docs/scheduled.md) for initial checks, collection lanes, monitoring, maintenance and preparation.
+
 Use the full repo, a [compatible Python runtime](docs/tools.md#workflow-requirements), and one of three private data storage paths (scaffolded via `python3 -m job_search_ops init-data-dir`):
 
 1. **New private data repo** (recommended for Git backup & multi-machine sync): `init-data-dir --dest ~/Developer/agent-data/job-search-data --git-root ~/Developer/agent-data --git-init`

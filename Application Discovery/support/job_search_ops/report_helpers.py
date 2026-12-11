@@ -92,6 +92,24 @@ def _extract_job_link(raw_link):
     return m.group(1) if m else (raw if raw.startswith("http") else "")
 
 
+def current_inventory(config, roles):
+    """Reapply current title, reviewed level, employer and verified closure rules without editing history."""
+    from .prefilter import _normalize_employer_patterns, _normalize_title_patterns
+    titles = _normalize_title_patterns(config)
+    employers = _normalize_employer_patterns(config["_profile"]["role_policy"].get("excluded_employers", []))
+    path = Path(config["instance_root"]) / "state/freshness.json"
+    checks = q.read(path) if path.exists() else {}
+    for role in roles:
+        url = role.get("posting_url") or role.get("url")
+        if checks.get(url, {}).get("status") == "closed":
+            continue
+        if any(p.search(role.get("company") or "") for p in employers):
+            continue
+        if any(p.search(role.get(k) or "") for p in titles for k in ("title", "level")):
+            continue
+        yield role
+
+
 def _filter_roles_for_brief(root, roles, *, as_of=None, blocklist_path=None, filter_applied=True):
     """Drop verified applied/skipped/cooloff roles and tag ambiguous prior applications."""
     from . import applied_cache, cooloff
@@ -192,6 +210,7 @@ def _load_unapplied_backlog(config, *, exclude_urls, exclude_keys, as_of=None, b
         ref = str(row.get("Referral") or "").strip().casefold()
         li_m = re.search(r"linkedin\.com/jobs/view/(\d+)", url_val, re.IGNORECASE)
         raw_backlog.append({
+            "level": str(row.get("Level") or ""),
             "company": str(row.get("Company") or "").strip(),
             "title": str(row.get("Title") or "").strip(),
             "url": url_val,
@@ -204,7 +223,7 @@ def _load_unapplied_backlog(config, *, exclude_urls, exclude_keys, as_of=None, b
 
     kept, sup_app, sup_cool = _filter_roles_for_brief(
         config["instance_root"],
-        raw_backlog,
+        list(current_inventory(config, raw_backlog)),
         as_of=as_of,
         blocklist_path=blocklist_path,
         filter_applied=True,
@@ -289,7 +308,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
     # Final safety check against applied/skipped history and active cooloffs/blocklists
     filtered_roles, suppressed_applied, suppressed_cooloff = _filter_roles_for_brief(
         root,
-        roles,
+        list(current_inventory(config, roles)),
         as_of=run_date_str,
         blocklist_path=blocklist_path,
         filter_applied=filter_applied,
@@ -335,7 +354,7 @@ def render_brief(config_path_or_obj, run_date_str, input_path, out_dir, *, opera
     if raw_backlog_override is not None:
         filtered_backlog, b_app, b_cool = _filter_roles_for_brief(
             root,
-            list(raw_backlog_override or []),
+            list(current_inventory(config, raw_backlog_override or [])),
             as_of=run_date_str,
             blocklist_path=blocklist_path,
             filter_applied=filter_applied,
@@ -645,7 +664,8 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
     candidates = []
     excluded_applied = 0
     excluded_cooloff = 0
-    for item in raw_new:
+    eligible = list(current_inventory(config, raw_new))
+    for item in eligible:
         if item["job_key"] in verified_keys:
             excluded_applied += 1
             continue
@@ -669,6 +689,7 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
         })
 
     payload = {
+        "excluded_policy_or_closed": len(raw_new) - len(eligible),
         "schema_version": 1,
         "exported_at": q.now(),
         "workbook_id": wb_id,
@@ -691,6 +712,7 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
         "schema_version": 1,
         "path": str(target),
         "exported_at": payload["exported_at"],
+        "excluded_policy_or_closed": payload["excluded_policy_or_closed"],
         "workbook_sha256": wb_sha,
         "workbook_new_rows": len(raw_new),
         "excluded_confirmed_applied": excluded_applied,

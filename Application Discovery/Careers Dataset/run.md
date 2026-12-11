@@ -6,13 +6,15 @@ Run this collector on an independent schedule (for example, 4:00 a.m. local time
 
 - **Discovery only:** Never submit applications, send outreach, mutate mail, send email, or write the shared tracker workbook directly.
 - **Sole workbook writer:** The daily coordinator alone owns the queue, workbook writes, checkpoints, consumed run IDs, and the combined morning brief + companion email.
-- **Clean chat output:** Post one concise final message listing only newly staged unapplied matches (`- Company · [Job Title](canonical-url)`), any held possible-prior-application roles, and a short `**Blocked:**` note only if something actually failed. Keep counts, cache stats, repairs, and artifact paths in private run evidence.
+- **Clean chat output:** Post one concise final message listing only newly staged unapplied matches (`- Company · [Job Title](https://example.org/jobs/123)`), any held possible-prior-application roles, and a short `**Blocked:**` note only if something actually failed. Keep counts, cache stats, repairs, and artifact paths in private run evidence.
 
 ## Execution Flow
 
 ### 1. Pre-flight & Freeze Metadata
 1. Run `python3 -m job_search_ops run-check --config <instance_root>/config.json --workflow main` and confirm the configured tracker binding read-only.
 2. Freeze the slot (`YYYY-MM-DD-0400`), unique `run_id` (`careers-YYYY-MM-DD-0400-<shortid>`), and approved `sources.careers_dataset` policy version from `state/approved-policies.json`.
+
+For split schedules use [scheduled operations](../docs/scheduled.md) for the two parallel invocations in place of the single full run below.
 
 ### 2. Tier 1 — Deterministic Public ATS JSON Diff
 Run the concurrent JSON fetcher and ID differ against `<DATA_ROOT>/inputs/top-500-ats-boards.json` using isolated snapshot & health state:
