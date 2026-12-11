@@ -90,6 +90,7 @@ Application Discovery/support/tests/test_referrals.py
 Application Discovery/support/tests/test_release.py
 Application Discovery/support/tests/test_role_merge.py
 Application Discovery/support/tests/test_schedule_guards.py
+Application Discovery/support/tests/test_scheduled_delivery.py
 Application Discovery/support/tests/test_selection.py
 Application Discovery/support/tests/test_selection_boundaries.py
 Application Discovery/support/tests/test_settlement.py

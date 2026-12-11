@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import re
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import applied_cache, queue as q, setup, config as settings
-from .report_helpers import AI_BACKEND_BOOST, current_inventory
+from .report_helpers import AI_BACKEND_BOOST, BODY_FILES, ROLE_FLAGS, current_inventory, date_of
 
 STAGES = {
     "linkedin": "config regular premium prior packet chat",
@@ -53,6 +55,11 @@ def summarize(stages, finished):
     return "ok" if "ok" in values else "skipped"
 
 
+def ordered_stages(source, stages):
+    order = STAGES.get(source, "").split()
+    return {k: stages[k] for k in dict.fromkeys([*order, *stages]) if k in stages}
+
+
 def record(root, source, run_id, slot, changes, finish=False):
     if source not in STAGES or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}", run_id):
         raise q.ProtocolError("Unexpected source or run ID")
@@ -68,9 +75,11 @@ def record(root, source, run_id, slot, changes, finish=False):
             "stages": dict.fromkeys(STAGES[source].split(), "unknown")}
         if (source, slot) != (entry["source"], entry["slot"]):
             raise q.ProtocolError("Run ID already bound to another slot")
+        entry["stages"] = ordered_stages(source, entry["stages"])
         if entry.get("finished"):
             if changes:
                 raise q.ProtocolError("Closed run. Record a recovery attempt with its own ID")
+            entry["strip"] = "  ".join(f"{SYMBOL[v]} {k}" for k, v in entry["stages"].items())
             return entry
         for item in changes:
             key, _, value = item.partition("=")
@@ -83,15 +92,6 @@ def record(root, source, run_id, slot, changes, finish=False):
         entry["strip"] = "  ".join(f"{SYMBOL[v]} {k}" for k, v in entry["stages"].items())
         q.atomic(path, entry)
         return entry
-
-
-def date_of(value):
-    try:
-        if str(value).replace(".", "", 1).isdigit():
-            return dt.date(1899, 12, 30) + dt.timedelta(days=int(float(value)))
-        return dt.date.fromisoformat(str(value)[:10])
-    except (ValueError, OverflowError):
-        return None
 
 
 def score(item, today, families):
@@ -113,44 +113,113 @@ def inventory(config):
             if j["canonical_job_key"] and j["posting_url"]}
 
 
-def prep_plan(config, run_id, today, decisions=()):
+def prep_plan(config, run_id, today, decisions=(), *, same_morning=False):
     """Persistent review list. Candidates always require fresh verification before any form action."""
     root = Path(config["instance_root"])
     jobs = inventory(config)
-    new = set() if run_id == "carry-only" else confirmed_roles(root, run_id, today)
-    return reconcile(config, jobs, new, run_id, today, decisions)
+    if run_id == "carry-only":
+        if same_morning:
+            raise q.ProtocolError("Carry-only requires previously confirmed overflow")
+        new = {}
+    else:
+        new = confirmed_roles(root, run_id, today, morning_config=config if same_morning else None)
+    result = reconcile(config, jobs, new, run_id, today, decisions, same_morning=same_morning)
+    result["basis"] = "carry-only" if run_id == "carry-only" else "frozen" if same_morning else "confirmed"
+    return result
 
 
-def confirmed_roles(root, run_id, today):
-    cp = q.read(root / "checkpoints/discovery.json")
-    receipt = cp.get("report", {})
-    if (cp.get("last_run_id") != run_id or receipt.get("brief_id") != run_id or receipt.get("status") != "delivered"
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]+", run_id)):
-        raise q.ProtocolError("Require latest confirmed chat receipt")
+def _verify_morning(config, run_id, today, folder, proof):
+    root = Path(config["instance_root"])
+    current = q.timestamp(q.now()).astimezone(ZoneInfo(config["_profile"]["timezone"]))
+    health = q.read(root / "state/run-health" / (run_id + ".json"))
+    verified = q.timestamp(proof.get("verified_at")).astimezone(current.tzinfo)
+    if (current.date() != today or current.hour >= 12 or verified.date() != today
+            or health.get("run_id") != run_id or health.get("source") != "coordinator"
+            or health.get("slot") != f"{today}-0600" or health.get("finished")
+            or health.get("status") != "running" or not q.timestamp(health.get("started")) <= verified <= current):
+        raise q.ProtocolError("Require today's active morning coordinator and fresh pre-send verification")
+    actual = hashlib.sha256(Path(config["tracker"]["path"]).read_bytes()).hexdigest()
+    if actual != proof.get("workbook_sha256"):
+        raise q.ProtocolError("Verified workbook changed or missing post-save digest")
+    for name in BODY_FILES.values():
+        if proof.get("file_sha256", {}).get(name) != hashlib.sha256((folder / name).read_bytes()).hexdigest():
+            raise q.ProtocolError("Frozen delivery body changed")
+
+
+def confirmed_roles(root, run_id, today, *, morning_config=None):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}", run_id):
+        raise q.ProtocolError("Invalid brief run ID")
+    checkpoint = root / "checkpoints/discovery.json"
+    cp = q.read(checkpoint) if checkpoint.is_file() else {}
+    receipt = cp.get("report") or {}
+    if morning_config is None:
+        if cp.get("last_run_id") != run_id or receipt.get("brief_id") != run_id or receipt.get("status") != "delivered":
+            raise q.ProtocolError("Require latest confirmed chat receipt")
+    elif receipt.get("brief_id") == run_id and receipt.get("status") == "delivered":
+        raise q.ProtocolError("Use confirmed mode for delivered reports")
     folder = root / "evidence/runs" / run_id / "coordinator/brief"
-    brief = folder / "public-snapshot.json"
-    proof = q.read(folder / "pre-send-verification.json")
-    if not proof.get("chat_and_mime_match") or hashlib.sha256(brief.read_bytes()).hexdigest() != proof["snapshot_sha256"]:
+    try:
+        data = (folder / "public-snapshot.json").read_bytes()
+        proof = q.read(folder / "pre-send-verification.json")
+        body = hashlib.sha256((folder / "chat-report.md").read_bytes()).hexdigest()
+        if morning_config is not None:
+            _verify_morning(morning_config, run_id, today, folder, proof)
+    except OSError as exc:
+        raise q.ProtocolError("Missing brief verification artifacts") from exc
+    if proof.get("chat_and_mime_match") is not True or hashlib.sha256(data).hexdigest() != proof.get("snapshot_sha256"):
         raise q.ProtocolError("Brief verification required")
-    if receipt.get("body_sha256") != hashlib.sha256((folder / "chat-report.md").read_bytes()).hexdigest():
+    check_receipt = morning_config is None or (receipt.get("brief_id") == run_id and "body_sha256" in receipt)
+    if check_receipt and receipt.get("body_sha256") != body:
         raise q.ProtocolError("Expected confirmed chat body")
-    frozen = q.read(brief)
+    if proof.get("body_sha256", body) != body:
+        raise q.ProtocolError("Expected verified chat body")
+    frozen = json.loads(data)
     if frozen["run_date"] != today.isoformat():
         raise q.ProtocolError("Expected current frozen brief")
-    return {j["url"] for g in frozen["groups"] for j in g["roles"]
-            if not j.get("referral_available") and not j.get("possible_prior_application")}
+    keys = proof.get("canonical_job_keys", {})
+    return {j["url"]: keys.get(j["url"], j.get("canonical_job_key"))
+            for g in frozen["groups"] for j in g["roles"] if not any(j.get(k) for k in ROLE_FLAGS)}
 
 
-def reconcile(config, jobs, new, run_id, today, decisions):
+def _posting_destinations(job):
+    # An application URL alone is not evidence that two postings are the same.
+    return applied_cache._extract_urls({k: job.get(k) for k in ("posting_url", "alias_urls", "aliases")})
+
+
+def _match_roles(jobs, new):
+    destinations = {}
+    for key, job in jobs.items():
+        for url in _posting_destinations(job):
+            destinations.setdefault(url, set()).add(key)
+    matched, unmatched = set(), []
+    for url in new:
+        candidates = destinations.get(applied_cache._destination(url), set())
+        key = new.get(url) if isinstance(new, dict) else None
+        if len(candidates) == 1 and (not key or key in candidates):
+            matched.update(candidates)
+        else:
+            unmatched.append(url)
+    return matched, sorted(unmatched)
+
+
+def reconcile(config, jobs, new, run_id, today, decisions, *, same_morning=False):
+    matched, unmatched = _match_roles(jobs, new)
     with q.locked(Path(config["instance_root"])) as base:
         path = base / "preparation.json"
         records = q.read(path) if path.exists() else {}
-        for key, job in jobs.items():
-            if job["posting_url"] in new and key not in records:
-                records[key] = {"first_run": run_id, "queued_at": today.isoformat(), "state": "review", "url": job["posting_url"]}
+        for key in sorted(matched):
+            if key not in records:
+                records[key] = {"first_run": run_id, "queued_at": today.isoformat(), "state": "review",
+                                "url": jobs[key]["posting_url"]}
+                if same_morning:
+                    records[key]["pending_chat"] = run_id
+            elif not same_morning:
+                records[key].pop("pending_chat", None)
         for key, reason in dict(decisions).items():
             if key not in records or reason not in {"filled_ready", "manual", "overflow", "hold", "review"}:
                 raise q.ProtocolError("Unknown preparation key or disposition")
+            if run_id == "carry-only" and (records[key]["state"] != "overflow" or records[key].get("pending_chat")):
+                raise q.ProtocolError("Carry-only decisions require confirmed overflow")
             if records[key]["state"] == "filled_ready" and reason != "filled_ready":
                 raise q.ProtocolError("Cannot automatically reopen filled application")
             records[key].update(state=reason, updated=q.now())
@@ -164,8 +233,14 @@ def reconcile(config, jobs, new, run_id, today, decisions):
                 reserved.update(applied_cache.identity_keys(dict(job_key=key, url=item["url"])))
         pending = []
         for key, item in records.items():
+            if run_id == "carry-only" and item["state"] != "overflow":
+                continue
+            if item.get("pending_chat") and not (same_morning and item["pending_chat"] == run_id and key in matched):
+                continue
             j = jobs.get(key)
-            if not j or j["posting_url"] != item["url"] or j["referral_available"] or j["application_evidence_status"] != "unapplied_verified":
+            if (not j or applied_cache._destination(item["url"]) not in _posting_destinations(j)
+                    or j.get("referral_available") is not False or j.get("possible_prior_application") or j.get("prior_preparation")
+                    or j.get("application_evidence_status") not in {"unapplied_verified", "unapplied_local_only"}):
                 if item["state"] in {"review", "overflow"}:
                     item.update(state="hold", updated=q.now())
                 continue
@@ -182,7 +257,8 @@ def reconcile(config, jobs, new, run_id, today, decisions):
     # Stable ties keep the oldest original attempt first even when several batches overflow.
     pending.sort(key=lambda j: (not j["overflow"], records[j["canonical_job_key"]].get("queued_at", ""),
                                 -j["priority"], j["canonical_job_key"]))
-    return {"requires_live_checks": True, "review": pending, "held": [k for k,v in records.items() if v["state"] == "hold"]}
+    return {"requires_live_checks": True, "review": pending, "unmatched_brief_urls": unmatched,
+            "held": [k for k,v in records.items() if v["state"] == "hold"]}
 
 
 def freshness(config, today, observations=(), limit=20):

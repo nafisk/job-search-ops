@@ -195,11 +195,9 @@ class OptimizationToolkitTests(unittest.TestCase):
         self.assertLess(md.index("Alpha"), md.index("Beta"))
 
         verified_rows = self.h.base / "verified.json"
-        verified_rows.write_text(json.dumps({"rows": [
-            {"url": "https://www.linkedin.com/jobs/view/2002/"},
-            {"url": "https://www.linkedin.com/jobs/view/2001/"},
-            {"url": "https://jobs.ashbyhq.com/acme/123"},
-        ]}))
+        rows = [dict(role, prior_preparation=False, possible_prior_application=False)
+                for role in q.read(roles_in)["roles"]]
+        q.atomic(verified_rows, {"rows": rows})
         ver = report_helpers.verify_brief(self.config, out_dir, verified_rows)
         self.assertTrue(ver["chat_and_mime_match"])
         self.assertEqual(ver["roles_verified"], 3)
@@ -636,11 +634,11 @@ class OptimizationToolkitTests(unittest.TestCase):
                 self.assertNotIn(gone, body)
 
         verified = self.h.base / "verified-full.json"
-        verified.write_text(json.dumps({"rows": [
-            {"url": "https://jobs.ashbyhq.com/ambigco/1"},
-            {"url": "https://jobs.ashbyhq.com/freshco/1"},
-            {"url": "https://www.linkedin.com/jobs/view/9990002/"},
-        ]}))
+        source = q.read(brief_in)
+        rows = [dict(r, referral_available=r.get("referral_available", False), prior_preparation=False,
+                     possible_prior_application=r["company"] == "AmbigCo")
+                for r in [*source["roles"][2:], source["backlog_roles"][-1]]]
+        q.atomic(verified, {"rows": rows})
         ver = report_helpers.verify_brief(self.config, out_dir, verified)
         self.assertTrue(ver["chat_and_mime_match"])
         self.assertEqual(ver["roles_verified"], 3)

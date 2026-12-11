@@ -11,7 +11,7 @@ class DailyTests(unittest.TestCase):
     def test_previous_evening_across_calendar_boundary_and_separate_unconsumed(self):
         with tempfile.TemporaryDirectory() as temp:
             calls = []
-            def collect(root, wb, src, slot, consumed):
+            def collect(root, wb, src, slot, consumed, superseded):
                 calls.append(slot)
                 return dict(source=src, consumed=len(calls)==1, status="complete",
                             staged=3, unique=2), {"a","b"} if src == "linkedin" else set()

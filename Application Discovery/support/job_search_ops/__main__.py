@@ -79,6 +79,7 @@ def parser():
     command("brief-prepare", "Reserve newly saved roles for one brief", ("root", "brief"))
     command("brief-cancel", "Release an unattempted brief without acknowledging receipts", ("root", "brief"))
     command("brief-sending", "Record an intended delivery before sending", ("root", "brief", "delivery"))
+    command("brief-reconcile", "Verify an external historical delivery and record only named receipts without sending", ("config", "brief", "evidence"))
     command("brief-delivered", "Commit exact successful delivery evidence", ("root", "brief", "evidence"))
     # Optimization & pluggable-producer helpers
     command("prefilter", "Deterministic zero-token pre-filter before LLM job screening", ("config", "input"))
@@ -115,6 +116,9 @@ def parser():
     command("ops-dashboard", "Refresh private HTML and local source analytics", ("config","as-of"))
     p = command("prep-plan", "Reconcile the preparation review queue", ("config","run-id","as-of"))
     p.add_argument("--decisions")
+    p.add_argument("--same-morning", action="store_true",
+                   help="Use the active morning coordinator’s verified frozen brief before final chat readback. "
+                        "Does not acknowledge delivery. Otherwise require confirmed chat or carry-only overflow.")
     p = command("freshness", "List stale URLs or record exact employer evidence", ("config","as-of"))
     p.add_argument("--observations")
     p.add_argument("--limit", type=int, default=20)
@@ -202,6 +206,9 @@ def run_command(args):
         from .preferences import apply_preferences
         return apply_preferences(args.config, read_json(args.plan), args.expected_digest), 0
     config = load_config(args.config) if hasattr(args, "config") else None
+    if name == "brief-reconcile":
+        from .queue import reconcile_delivery
+        return reconcile_delivery(config, args.brief, read_json(args.evidence)), 0
     if name == "daily-inputs":
         from .daily import inputs
         return inputs(config, args.as_of), 0
@@ -220,7 +227,8 @@ def run_command(args):
             return dashboard.write(config, day), 0
         if name == "freshness":
             return operations.freshness(config, day, read_json(args.observations) if args.observations else (), args.limit), 0
-        return operations.prep_plan(config, args.run_id, day, read_json(args.decisions) if args.decisions else ()), 0
+        return operations.prep_plan(config, args.run_id, day, read_json(args.decisions) if args.decisions else (),
+                                    same_morning=args.same_morning), 0
     if name == "doctor":
         from .doctor import run_doctor
         result = run_doctor(config, load_evidence(args.evidence) if args.evidence else (), verify,

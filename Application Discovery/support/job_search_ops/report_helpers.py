@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import re
 
 from . import queue as q
@@ -73,7 +74,7 @@ def _format_role_item(role):
     title = role["title"]
     url_val = role["url"]
     has_ref = bool(role.get("referral_available", False))
-    has_prior = bool(role.get("possible_prior_application", False))
+    has_prior = bool(role.get("possible_prior_application") or role.get("prior_preparation"))
     label = ("[Prior preparation — review before opening]" if role.get("prior_preparation")
              else "[Possible prior application — check Gmail]")
     badges = (" [Referral available]" if has_ref else "") + (" " + label if has_prior else "")
@@ -178,13 +179,19 @@ def _filter_roles_for_brief(root, roles, *, as_of=None, blocklist_path=None, fil
     return kept, suppressed_applied, suppressed_cooloff
 
 
+def date_of(value):
+    try:
+        if str(value).replace(".", "", 1).isdigit():
+            return dt.date(1899, 12, 30) + dt.timedelta(days=int(float(value)))
+        return dt.date.fromisoformat(str(value)[:10])
+    except (ValueError, OverflowError):
+        return None
+
+
 def _backlog_sort_key(role):
     has_ref = 0 if role.get("referral_available") else 1
-    fs = str(role.get("first_seen") or "")[:10]
-    try:
-        ord_day = -dt.date.fromisoformat(fs).toordinal() if fs else 0
-    except ValueError:
-        ord_day = 0
+    first_seen = date_of(role.get("first_seen"))
+    ord_day = -first_seen.toordinal() if first_seen else 0
     return (has_ref, ord_day, str(role.get("company", "")).casefold(), str(role.get("title", "")).casefold())
 
 
@@ -530,25 +537,51 @@ class _HTMLAnchorCheck(HTMLParser):
             self.visible.append(data.strip())
 
 
+BODY_FILES = {"text/markdown": "chat-report.md", "text/plain": "email.txt", "text/html": "email.html"}
+ROLE_FLAGS = ("referral_available", "prior_preparation", "possible_prior_application")
+
+
+def verify_role_bodies(roles, bodies):
+    """Require the renderer's exact identity, link and badges on the same role line."""
+    lines = {mime: set(body.splitlines()) for mime, body in bodies.items()}
+    for role in roles:
+        for mime, expected in zip(BODY_FILES, _format_role_item(role)):
+            if mime in lines and expected not in lines[mime]:
+                raise q.ProtocolError(f"Role identity or review labels differ in {mime}")
+
+
 def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
     """Deterministic pre-send parity & recipient verification across chat, plain, HTML, and workbook."""
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
     out = Path(out_dir)
-    snapshot = q.read(out / "public-snapshot.json")
+    snapshot_bytes = (out / "public-snapshot.json").read_bytes()
+    snapshot = json.loads(snapshot_bytes)
     proof = q.read(verified_rows_path)
-    proof_rows = proof.get("rows", proof) if isinstance(proof, dict) else list(proof)
+    proof_rows = proof.get("rows") if isinstance(proof, dict) else proof
+    if not isinstance(proof_rows, list) or not all(isinstance(r, dict) and isinstance(r.get("url"), str) for r in proof_rows):
+        raise q.ProtocolError("Expected verified workbook rows with posting URLs")
 
-    snap_links = [r["url"] for g in snapshot["groups"] for r in g["roles"]] + [r["url"] for r in snapshot.get("backlog_roles", [])]
-    proof_links = [r["url"] for r in proof_rows]
-    if set(snap_links) != set(proof_links) or len(snap_links) != len(proof_links):
-        raise q.ProtocolError("Snapshot URLs do not exactly match verified workbook Jobs -> Job Link rows")
+    all_roles = [role for group in snapshot["groups"] for role in group["roles"]] + snapshot.get("backlog_roles", [])
+    snap_links = [r["url"] for r in all_roles]
+    rows = {r.get("url"): r for r in proof_rows}
+    if len(rows) != len(proof_rows) or len(rows) != len(snap_links) or set(rows) != set(snap_links):
+        raise q.ProtocolError("Snapshot URLs do not exactly match unique verified workbook rows")
+    keys = {}
+    for role in all_roles:
+        row = rows[role["url"]]
+        if (any(not role.get(k) or row.get(k) != role[k] for k in ("company", "title"))
+                or any(type(row.get(k)) is not bool or row[k] is not role.get(k, False) for k in ROLE_FLAGS)):
+            raise q.ProtocolError("Role identity or review labels differ from verified workbook rows")
+        key = row.get("canonical_job_key") or row.get("job_key")
+        if key:
+            keys[role["url"]] = q.identifier(key, "verified Job Key")
 
-    md = (out / "chat-report.md").read_text(encoding="utf-8")
-    plain = (out / "email.txt").read_text(encoding="utf-8")
-    html_body = (out / "email.html").read_text(encoding="utf-8")
+    raw = {mime: (out / name).read_bytes() for mime, name in BODY_FILES.items()}
+    bodies = {mime: data.decode("utf-8") for mime, data in raw.items()}
+    verify_role_bodies(all_roles, bodies)
+    md, plain, html_body = (bodies[mime] for mime in BODY_FILES)
     parser = _HTMLAnchorCheck()
     parser.feed(html_body)
-    all_roles = [role for group in snapshot["groups"] for role in group["roles"]] + snapshot.get("backlog_roles", [])
     for field, text in (("referral_available", "[Referral available]"),
                         ("prior_preparation", "[Prior preparation — review before opening]"),
                         ("possible_prior_application", "[Possible prior application — check Gmail]")):
@@ -558,7 +591,7 @@ def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
             raise q.ProtocolError("Role review labels differ across delivery formats")
 
     md_links = re.findall(r"\]\(<([^>]+)>\)", md)
-    plain_links = re.findall(r"\((https?://[^\s)]+)\)", plain)
+    plain_links = re.findall(r"\((https?://[^\s]+)\)$", plain, re.MULTILINE)
     if not (snap_links == md_links == plain_links == parser.hrefs):
         raise q.ProtocolError("Rendered URL order or destinations differ across snapshot, chat markdown, plain text, and HTML")
     if not md.startswith(snapshot["heading"] + "\n\nFilters:\n"):
@@ -578,7 +611,7 @@ def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
     if getaddresses([recipient]) != [("", recipient)]:
         raise q.ProtocolError("Saved report recipient is malformed")
 
-    snap_sha = hashlib.sha256((out / "public-snapshot.json").read_bytes()).hexdigest()
+    snap_sha = hashlib.sha256(snapshot_bytes).hexdigest()
     result = {
         "schema_version": 1,
         "verified_at": q.now(),
@@ -587,6 +620,17 @@ def verify_brief(config_path_or_obj, out_dir, verified_rows_path):
         "sole_saved_recipient": recipient,
         "snapshot_sha256": snap_sha,
     }
+    result["body_sha256"] = hashlib.sha256(raw["text/markdown"]).hexdigest()
+    result["file_sha256"] = {BODY_FILES[mime]: hashlib.sha256(data).hexdigest() for mime, data in raw.items()}
+    result["canonical_job_keys"] = keys
+    if isinstance(proof, dict) and "workbook_sha256" in proof:
+        tracker = config["tracker"]
+        if tracker.get("provider") != "local_xlsx":
+            raise q.ProtocolError("Workbook digest requires a local tracker")
+        actual = hashlib.sha256(Path(tracker["path"]).read_bytes()).hexdigest()
+        if actual != proof["workbook_sha256"]:
+            raise q.ProtocolError("Workbook changed since row readback")
+        result["workbook_sha256"] = actual
     q.atomic(out / "pre-send-verification.json", result)
     return result
 
@@ -629,6 +673,23 @@ def _detect_platform(url):
     return "custom_portal"
 
 
+def _unapplied_status(last_sync, as_of, timezone):
+    """A date-only cutoff uses local midnight for historical days and now for today."""
+    try:
+        synced = q.timestamp(last_sync)
+    except q.ProtocolError:
+        return "unapplied_local_only"
+    zone = ZoneInfo(timezone)
+    current = q.timestamp(q.now()).astimezone(zone)
+    reference = current
+    if as_of:
+        at = dt.datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
+        if len(str(as_of)) != 10 or at.date() != current.date():
+            reference = at if at.tzinfo else at.replace(tzinfo=zone)
+    age = reference.astimezone(dt.timezone.utc) - synced
+    return "unapplied_verified" if dt.timedelta() <= age <= dt.timedelta(hours=36) else "unapplied_local_only"
+
+
 def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, blocklist_path=None):
     """Export a versioned, read-only candidate snapshot from Job Tracker.xlsx for downstream consumers.
 
@@ -636,7 +697,7 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
     emits only `New` workbook rows annotated with applied-evidence check,
     6-month company cooloff flag, referral flag, and posting platform.
     """
-    from . import applied_cache, cooloff, local_excel, setup
+    from . import applied_cache, cooloff, local_excel, setup, sheets
     config = load_config(config_path_or_obj) if isinstance(config_path_or_obj, (str, Path)) else config_path_or_obj
     root = Path(config["instance_root"])
     wb_id = setup.runtime_profile(config)["trackers"]["jobs"]["workbook_id"]
@@ -645,6 +706,9 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
     wb_sha = hashlib.sha256(wb_path.read_bytes()).hexdigest()
     active_cooloffs = cooloff.active_cooloff_map(root, as_of=as_of, blocklist_path=blocklist_path)
 
+    alias_urls = {}
+    for url, key in sheets.role_state(root, wb_id)["alias_urls"].items():
+        alias_urls.setdefault(key, []).append(url)
     raw_new = []
     for row_num, row in snap.rows("Jobs"):
         status = str(row.get("Application Status") or "New").strip()
@@ -659,6 +723,7 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
         li_m = re.search(r"linkedin\.com/jobs/view/(\d+)", url_val, re.IGNORECASE)
         raw_new.append({
             "row": row_num + 1,
+            "alias_urls": sorted(alias_urls.get(jk, [])),
             "job_key": jk,
             "source_job_id": li_m.group(1) if li_m else "",
             "company": comp,
@@ -675,6 +740,7 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
 
     ac = applied_cache.check_applied(root, raw_new)
     verified_keys = {x.get("job_key") for x in ac["verified_applied"] if x.get("job_key")}
+    default_status = _unapplied_status(ac.get("last_gmail_sync_at"), as_of, config["_profile"].get("timezone", "UTC"))
     possible_map = {}
     for p in ac["possible_prior_application"]:
         c = p.get("candidate", {})
@@ -705,7 +771,8 @@ def export_candidate_snapshot(config_path_or_obj, out_path=None, *, as_of=None, 
             "first_seen": item["first_seen"],
             "last_seen": item["last_seen"],
             "referral_available": item["referral_available"],
-            "application_evidence_status": possible_map.get(item["job_key"], "unapplied_verified"),
+            "alias_urls": item["alias_urls"],
+            "application_evidence_status": possible_map.get(item["job_key"], default_status),
         })
 
     payload = {

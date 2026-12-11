@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 
 from . import local_excel, queue as q, setup, sheets
-from .operations import date_of, score, SYMBOL
+from .operations import date_of, ordered_stages, score, SYMBOL
 from .report_helpers import SOURCE_LABEL
 
 
@@ -138,7 +138,8 @@ def badge(key, status):
     return f'<span class="chip {status}">{SYMBOL[status]} {escape(key)}</span>'
 
 
-def strip(stages):
+def strip(stages, source=None):
+    stages = ordered_stages(source, stages)
     return '<div class="strip">' + ''.join(badge(k, v) for k, v in stages.items()) + '</div>'
 
 
@@ -171,7 +172,7 @@ def preview(brief, families):
     return ''.join(parts) + '</section>'
 
 
-def render(config, today, preview_path=None, example=None):
+def render(config, today, preview_path=None, example=None, example_note=None):
     root = Path(config["instance_root"])
     wb = setup.runtime_profile(config)["trackers"]["jobs"]["workbook_id"]
     snap = local_excel.inspect_workbook(config["tracker"]["path"], wb)
@@ -191,9 +192,9 @@ def render(config, today, preview_path=None, example=None):
     if current:
         parts += ['<section><small>Run health</small>',
                   f'<h2>{escape(current["slot"])} · {escape(current["source"])} {badge(current["status"],current["status"])}</h2>',
-                  strip(current["stages"]), '<p>✅ Verified　🟡 Partial　⛔ Blocked　❌ Failed　➖ Skipped　❓ Unknown　⏳ Running</p>']
-        if example:
-            parts.append('<p>December 11 reconstruction. Gmail was unavailable during the run. Scheduled prefill was added later.</p>')
+                  strip(current["stages"], current["source"]), '<p>✅ Verified　🟡 Partial　⛔ Blocked　❌ Failed　➖ Skipped　❓ Unknown　⏳ Running</p>']
+        if example and example_note:
+            parts.append(f'<p>{escape(example_note)}</p>')
         parts.append('</section>')
     if not preview_path and (root / "staging/linkedin/slots").is_dir() and (root / "staging/careers_dataset/slots").is_dir():
         from .daily import inputs, saved_runs
@@ -241,7 +242,7 @@ def render(config, today, preview_path=None, example=None):
         parts.append(f'<div><strong>{escape(company)}</strong>　{b} → {a}</div>')
     parts.append('</section><section><h2>Run history</h2><p>Each retry has its own row. Older runs show only the recorded result.</p>')
     for entry in runs:
-        parts.append(f'<details><summary>{badge(entry["status"],entry["status"])}　{escape(entry["slot"])} · {escape(entry["source"])}</summary>{strip(entry["stages"])}</details>')
+        parts.append(f'<details><summary>{badge(entry["status"],entry["status"])}　{escape(entry["slot"])} · {escape(entry["source"])}</summary>{strip(entry["stages"], entry["source"])}</details>')
     return "".join(parts) + "</section></main></html>", changes
 
 

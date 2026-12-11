@@ -232,6 +232,14 @@ def validate_packet(value):
                 url(alias["url"])
             url(alias.get("evidence_url"))
             text(alias.get("quote"), "alias identity evidence", 12000)
+        if p["source"] == "linkedin":
+            if "apply_type" in job and job["apply_type"] not in ("easy_apply", "external_ats", "external_portal"):
+                raise ProtocolError("Unknown LinkedIn apply type")
+            if job.get("direct_apply_url") is not None:
+                from .applied_cache import _destination
+                target = _destination(url(job["direct_apply_url"]))
+                if not target or not any(_destination(a.get("url")) == target for a in aliases):
+                    raise ProtocolError("Direct Apply requires a specific posting with matching verified alias evidence")
     for collection in ("companies", "coverage"):
         if not isinstance(p.get(collection, []), list) or len(p.get(collection, [])) > 10000 or not all(isinstance(x, dict) for x in p.get(collection, [])):
             raise ProtocolError(f"Invalid {collection} list")
@@ -486,70 +494,80 @@ def mark_brief_sending(root, brief_id, delivery):
             raise ProtocolError("Brief was cancelled; use a fresh brief ID")
         if brief["status"] != "prepared":
             raise ProtocolError("Brief already attempted; reconcile delivery before retry")
-        channel = delivery.get("channel", "email")
-        if channel not in {"email", "chat", "both"}:
-            raise ProtocolError("Delivery channel must be email, chat, or both")
-        text(delivery.get("snapshot_path"), "snapshot_path")
-        addresses = []
-        if channel in {"email", "both"}:
-            for key in ("recipient", "subject"):
-                text(delivery.get(key), key)
-            addresses = [address for _, address in getaddresses([delivery["recipient"]])]
-            if len(addresses) != 1 or "@" not in addresses[0] or "\n" in delivery["recipient"] or "\r" in delivery["recipient"]:
-                raise ProtocolError("A single authorized recipient is required")
-        if channel in {"chat", "both"}:
-            identifier(delivery.get("thread_id"), "thread_id")
-        config_path = base.parent / "config.json"
-        if (base.parent / "installation.json").exists() and (
-                channel == "both" or (config_path.exists() and read(config_path).get("report", {}).get("delivery") == "both")):
-            from .config import load_config
-            from .setup import load_instance
-            config = load_config(config_path)
-            manifest = load_instance(config)
-            recipient = config["_profile"]["identity"]["report_recipient"]
-            if channel != "both" or config["report"]["delivery"] != "both" or addresses[0].casefold() != recipient.casefold():
-                raise ProtocolError("Both channels and this email recipient must be opted in through saved settings")
-            central = manifest["resources"].get("chat:central", {})
-            if central.get("status") == "verified" and delivery["thread_id"] != central["resource_id"]:
-                raise ProtocolError("Delivery chat differs from the installed coordinator chat")
-        snapshot_bytes = Path(delivery["snapshot_path"]).read_bytes()
-        public_snapshot = json.loads(snapshot_bytes)
-        snapshot_hash = hashlib.sha256(snapshot_bytes).hexdigest()
-        if delivery.get("snapshot_sha256", snapshot_hash) != snapshot_hash:
-            raise ProtocolError("Public snapshot digest mismatch")
-        email_fields = (("text/plain", "plain_body_path"), ("text/html", "html_body_path"))
-        chat_fields = (("text/markdown", "chat_body_path"),)
-        body_fields = {"email": email_fields, "chat": chat_fields, "both": chat_fields + email_fields}[channel]
-        bodies = {mime: Path(delivery[field]).read_text().replace("\r\n", "\n")
-                  for mime, field in body_fields if delivery.get(field)}
-        if not bodies or (channel == "both" and (
-                not bodies.get("text/markdown", "").strip()
-                or not any(bodies.get(mime, "").strip() for mime, _ in email_fields))):
-            raise ProtocolError("Freeze at least one rendered body for each selected channel")
-        tracked = brief["tracking_summary"] if "tracking_summary" in brief else tracking_summary(brief["receipts"])
-        referrals = brief.get("referral_summary", referral_summary(brief["receipts"]))
-        for name, items in (("tracking_updates", tracked), ("referral_updates", referrals)):
-            if items and (not isinstance(public_snapshot, dict) or public_snapshot.get(name) != items):
-                raise ProtocolError(f"Public snapshot {name} must match the frozen summary")
-        variants = bodies.values() if channel == "both" else ["\n".join(bodies.values())]
-        for body in variants:
-            visible = html.unescape(body)
-            for receipt in brief["receipts"]:
-                for job in receipt.get("new_jobs", []):
-                    if any(job[field] not in visible for field in ("company", "title", "url")):
-                        raise ProtocolError("Rendered brief omits a newly saved role or its exact URL")
-            for item in tracked:
-                if any(item[field] not in visible for field in ("company", "title", "url", "change")):
-                    raise ProtocolError("Rendered brief omits a saved tracking change or its role identity")
-            for item in referrals:
-                if any(item[field] not in visible for field in ("company", "title", "url", "change")):
-                    raise ProtocolError("Rendered brief omits a saved referral update or its role identity")
-        frozen = dict(delivery, channel=channel, snapshot_sha256=snapshot_hash, bodies=bodies)
-        if addresses:
-            frozen["recipient"] = addresses[0]
+        frozen, _ = _freeze_delivery(base, brief, delivery)
         brief.update(status="sending", delivery_intent=frozen, attempted_at=now())
         atomic(path, brief)
         return brief
+
+
+def _freeze_delivery(base, brief, delivery):
+    channel = delivery.get("channel", "email")
+    if channel not in {"email", "chat", "both"}:
+        raise ProtocolError("Delivery channel must be email, chat, or both")
+    text(delivery.get("snapshot_path"), "snapshot_path")
+    addresses = []
+    if channel in {"email", "both"}:
+        for key in ("recipient", "subject"):
+            text(delivery.get(key), key)
+        addresses = [address for _, address in getaddresses([delivery["recipient"]])]
+        if len(addresses) != 1 or "@" not in addresses[0] or "\n" in delivery["recipient"] or "\r" in delivery["recipient"]:
+            raise ProtocolError("A single authorized recipient is required")
+    if channel in {"chat", "both"}:
+        identifier(delivery.get("thread_id"), "thread_id")
+    config_path = base.parent / "config.json"
+    if (base.parent / "installation.json").exists() and (
+            channel == "both" or (config_path.exists() and read(config_path).get("report", {}).get("delivery") == "both")):
+        from .config import load_config
+        from .setup import load_instance
+        config = load_config(config_path)
+        manifest = load_instance(config)
+        recipient = config["_profile"]["identity"]["report_recipient"]
+        if channel != "both" or config["report"]["delivery"] != "both" or addresses[0].casefold() != recipient.casefold():
+            raise ProtocolError("Both channels and this email recipient must be opted in through saved settings")
+        central = manifest["resources"].get("chat:central", {})
+        if central.get("status") == "verified" and delivery["thread_id"] != central["resource_id"]:
+            raise ProtocolError("Delivery chat differs from the installed coordinator chat")
+    snapshot_bytes = Path(delivery["snapshot_path"]).read_bytes()
+    public_snapshot = json.loads(snapshot_bytes)
+    snapshot_hash = hashlib.sha256(snapshot_bytes).hexdigest()
+    if delivery.get("snapshot_sha256", snapshot_hash) != snapshot_hash:
+        raise ProtocolError("Public snapshot digest mismatch")
+    email_fields = (("text/plain", "plain_body_path"), ("text/html", "html_body_path"))
+    chat_fields = (("text/markdown", "chat_body_path"),)
+    body_fields = {"email": email_fields, "chat": chat_fields, "both": chat_fields + email_fields}[channel]
+    bodies = {mime: Path(delivery[field]).read_text().replace("\r\n", "\n")
+              for mime, field in body_fields if delivery.get(field)}
+    if not any(body.strip() for body in bodies.values()) or (channel == "both" and (
+            not bodies.get("text/markdown", "").strip()
+            or not any(bodies.get(mime, "").strip() for mime, _ in email_fields))):
+        raise ProtocolError("Freeze at least one rendered body for each selected channel")
+    tracked = brief["tracking_summary"] if "tracking_summary" in brief else tracking_summary(brief["receipts"])
+    referrals = brief.get("referral_summary", referral_summary(brief["receipts"]))
+    for name, items in (("tracking_updates", tracked), ("referral_updates", referrals)):
+        if items and (not isinstance(public_snapshot, dict) or public_snapshot.get(name) != items):
+            raise ProtocolError(f"Public snapshot {name} must match the frozen summary")
+    variants = bodies.values() if channel == "both" else ["\n".join(bodies.values())]
+    for body in variants:
+        visible = html.unescape(body)
+        for receipt in brief["receipts"]:
+            for job in receipt.get("new_jobs", []):
+                if any(job[field] not in visible for field in ("company", "title", "url")):
+                    raise ProtocolError("Rendered brief omits a newly saved role or its exact URL")
+        for item in tracked:
+            if any(item[field] not in visible for field in ("company", "title", "url", "change")):
+                raise ProtocolError("Rendered brief omits a saved tracking change or its role identity")
+        for item in referrals:
+            if any(item[field] not in visible for field in ("company", "title", "url", "change")):
+                raise ProtocolError("Rendered brief omits a saved referral update or its role identity")
+    if channel in {"chat", "both"}:
+        body_hash = hashlib.sha256(bodies["text/markdown"].encode()).hexdigest()
+        if delivery.get("body_sha256", body_hash) != body_hash:
+            raise ProtocolError("Chat body digest mismatch")
+        delivery = dict(delivery, body_sha256=body_hash)
+    frozen = dict(delivery, channel=channel, snapshot_sha256=snapshot_hash, bodies=bodies)
+    if addresses:
+        frozen["recipient"] = addresses[0]
+    return frozen, public_snapshot
 
 
 def confirm_brief_delivery(root, brief_id, delivery_evidence):
@@ -561,60 +579,193 @@ def confirm_brief_delivery(root, brief_id, delivery_evidence):
             return brief
         if brief["status"] != "sending":
             raise ProtocolError("Record send intent before delivery acknowledgement")
-        verified_at = timestamp(delivery_evidence.get("verified_at"))
-        intent = brief["delivery_intent"]
-        attempted_seconds = int(timestamp(brief["attempted_at"]).timestamp())
-
-        def fresh(seconds):
-            number(seconds, "native delivery time", high=1e12)
-            # Native chat and Gmail timestamps can have second-level precision.
-            if seconds < attempted_seconds or seconds > verified_at.timestamp() + 1:
-                raise ProtocolError("Native delivery predates this attempt or is after its verification")
-
-        used = set()
-        for record in (base / "delivery").glob("*.json"):
-            saved = read(record)
-            proof = saved.get("delivery_evidence", {})
-            if "message_id" in proof:
-                used.add(proof["message_id"])
-            used.update(proof["message_id"] for proof in saved.get("delivery_receipts", {}).values())
-        channel = intent.get("channel", "email")
-        selected = ("chat", "email") if channel == "both" else (channel,)
-        receipts = dict(brief.get("delivery_receipts", {}))
-        checks = {"chat": ("native_chat_readback", _verify_chat_delivery),
-                  "email": ("native_sent_readback", _verify_sent_delivery)}
-        if not any(checks[name][0] in delivery_evidence for name in selected):
-            raise ProtocolError("Provide native readback for a selected report channel")
-        for name in selected:
-            key, verify = checks[name]
-            if name in receipts or key not in delivery_evidence:
-                continue
-            native, proof = verify(delivery_evidence[key], intent, fresh, attempted_seconds)
-            if proof["message_id"] in used:
-                raise ProtocolError("Native message already acknowledged another brief")
-            used.add(proof["message_id"])
-            receipts[name] = dict(proof, native_readback_sha256=digest(native),
-                                  snapshot_sha256=intent["snapshot_sha256"],
-                                  verified_at=delivery_evidence["verified_at"])
-        if channel == "both":
-            brief["delivery_receipts"] = receipts
-        if all(name in receipts for name in selected):
-            brief.update(status="delivered", delivered_at=now())
-            if channel != "both":
-                brief["delivery_evidence"] = receipts[channel]
+        _confirm_channels(base, brief, delivery_evidence)
         atomic(path, brief)
         return brief
 
 
+def reconcile_delivery(config, brief_id, evidence):
+    """Import one already delivered external brief, or leave the ledger untouched."""
+    from . import setup
+    from .report_helpers import verify_role_bodies
+    ids = evidence.get("receipt_ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+        raise ProtocolError("List the exact distinct saved receipt IDs for this delivery")
+    attempted = timestamp(evidence.get("attempted_at"))
+    checked = timestamp(evidence.get("verified_at"))
+    if not attempted <= checked <= timestamp(now()):
+        raise ProtocolError("Invalid historical delivery window")
+    with locked(config["instance_root"]) as base:
+        manifest = setup.load_instance(config)
+        workbook = setup._bound(manifest, "tracker:tracker")
+        path = base / "delivery" / f"{digest(identifier(brief_id))}.json"
+        if path.exists():
+            raise ProtocolError("Brief ID already reserved. Reconcile existing intent separately")
+        for record in path.parent.glob("*.json"):
+            prior = read(record)
+            if prior["status"] != "cancelled" and set(ids).intersection(prior["receipt_ids"]):
+                raise ProtocolError("Receipt already acknowledged or reserved")
+        saved = _saved_receipts(base)
+        by_id = {r["receipt_id"]: r for r in saved}
+        if not set(ids) <= by_id.keys():
+            raise ProtocolError("Unknown saved receipt")
+        selected = [by_id[i] for i in ids]
+        if any(r["workbook_id"] != workbook or timestamp(r.get("verified_at")) > attempted for r in selected):
+            raise ProtocolError("Receipt belongs to another workbook or postdates the send")
+        brief = dict(brief_id=brief_id, status="sending", attempted_at=evidence["attempted_at"],
+                     receipt_ids=ids, receipts=selected, reconciled_at=now(),
+                     tracking_summary=tracking_summary(selected, saved), referral_summary=referral_summary(selected))
+        delivery = evidence.get("delivery", {})
+        channel = config["report"]["delivery"]
+        if delivery.get("channel") != channel or not delivery.get("snapshot_sha256"):
+            raise ProtocolError("Require saved delivery channels and original snapshot digest")
+        if channel in {"chat", "both"} and (delivery.get("thread_id") != setup._bound(manifest, "chat:central")
+                                              or not delivery.get("body_sha256")):
+            raise ProtocolError("Require installed chat and original body digest")
+        if channel in {"email", "both"} and delivery.get("recipient") != config["_profile"]["identity"]["report_recipient"]:
+            raise ProtocolError("Require installed recipient")
+        intent, snapshot = _freeze_delivery(base, brief, delivery)
+        if not isinstance(snapshot, dict):
+            raise ProtocolError("Expected the original public snapshot object")
+        roles = [r for g in snapshot.get("groups", []) for r in g["roles"]] + snapshot.get("roles", [])
+        identities = {(r["company"], r["title"], r["url"]) for r in roles}
+        if any((j["company"], j["title"], j["url"]) not in identities
+               for receipt in selected for j in receipt.get("new_jobs", [])):
+            raise ProtocolError("Historical snapshot omits a saved role")
+        verify_role_bodies(roles + snapshot.get("backlog_roles", []), intent["bodies"])
+        brief["delivery_intent"] = intent
+        _confirm_channels(base, brief, evidence)
+        if brief["status"] != "delivered":
+            raise ProtocolError("Native evidence required for every selected channel")
+        atomic(path, brief)
+        return brief
+
+
+def _confirm_channels(base, brief, delivery_evidence):
+    verified_at = timestamp(delivery_evidence.get("verified_at"))
+    intent = brief["delivery_intent"]
+    if intent.get("channel") in {"both", "chat"}:
+        body_hash = hashlib.sha256(intent["bodies"]["text/markdown"].encode()).hexdigest()
+        if (intent.get("body_sha256", body_hash) != body_hash
+                or delivery_evidence.get("body_sha256", body_hash) != body_hash):
+            raise ProtocolError("Chat body digest mismatch")
+    if delivery_evidence.get("snapshot_sha256", intent["snapshot_sha256"]) != intent["snapshot_sha256"]:
+        raise ProtocolError("Public snapshot digest mismatch")
+    attempted_seconds = int(timestamp(brief["attempted_at"]).timestamp())
+
+    def fresh(seconds):
+        number(seconds, "native delivery time", high=1e12)
+        # Native chat and Gmail timestamps can have second-level precision.
+        if seconds < attempted_seconds or seconds > verified_at.timestamp() + 1:
+            raise ProtocolError("Native delivery predates this attempt or is after its verification")
+
+    used = set()
+    for record in (base / "delivery").glob("*.json"):
+        saved = read(record)
+        proof = saved.get("delivery_evidence", {})
+        if "message_id" in proof:
+            used.add(proof["message_id"])
+        used.update(proof["message_id"] for proof in saved.get("delivery_receipts", {}).values())
+    channel = intent.get("channel", "email")
+    selected = ("chat", "email") if channel == "both" else (channel,)
+    receipts = dict(brief.get("delivery_receipts", {}))
+    checks = {"chat": ("native_chat_readback", _verify_chat_delivery),
+              "email": ("native_sent_readback", _verify_sent_delivery)}
+    if not any(checks[name][0] in delivery_evidence for name in selected):
+        raise ProtocolError("Provide native readback for a selected report channel")
+    for name in selected:
+        key, verify = checks[name]
+        if name in receipts or key not in delivery_evidence:
+            continue
+        native, proof = verify(delivery_evidence[key], intent, fresh, attempted_seconds)
+        if proof["message_id"] in used:
+            raise ProtocolError("Native message already acknowledged another brief")
+        used.add(proof["message_id"])
+        receipts[name] = dict(proof, native_readback_sha256=digest(native),
+                              snapshot_sha256=intent["snapshot_sha256"],
+                              verified_at=delivery_evidence["verified_at"])
+    if channel == "both":
+        brief["delivery_receipts"] = receipts
+    if all(name in receipts for name in selected):
+        brief.update(status="delivered", delivered_at=now())
+        if channel != "both":
+            brief["delivery_evidence"] = receipts[channel]
+
+
+def _t3_final_messages(native, intent, fresh, expected_text):
+    # T3 gives commentary the same type/status as the final answer. Only the
+    # last assistant item of a completed run on a page reaching the end counts.
+    thread = native["thread"]
+    items = native.get("items", [])
+    if thread["threadId"] != intent["thread_id"] or native.get("hasMore") is not False:
+        raise ProtocolError("Expected the latest message page from the delivery thread")
+    # A single-item lookup can report hasMore=false even for old commentary.
+    # A trailing checkpoint may follow the final message.
+    if len(items) == 1 and items[0].get("position", -1) < thread.get("itemCount", 0) - 2:
+        raise ProtocolError("Use the latest T3 message page instead of an isolated item")
+    runs = {}
+    for run in native.get("recentRuns", []):
+        rid = run.get("runId")
+        if not rid or rid in runs:
+            raise ProtocolError("Missing or ambiguous T3 run identity")
+        runs[rid] = run
+    last = {}
+    for item in items:
+        rid = item.get("runId")
+        if rid not in runs or item.get("type") != "assistant_message":
+            continue
+        position = item.get("position")
+        if type(position) is not int or position < 0:
+            raise ProtocolError("Missing T3 message position")
+        if rid not in last or position > last[rid]["position"]:
+            last[rid] = item
+        elif position == last[rid]["position"]:
+            raise ProtocolError("Ambiguous T3 message position")
+    for rid, item in last.items():
+        run = runs[rid]
+        if (run.get("status") != "completed" or run.get("error") or thread.get("activeRunId") == rid
+                or item.get("status") != "completed" or item.get("error") or item.get("textTruncated") is not False
+                or item.get("nextTextOffset") is not None or item.get("subagentId") or item.get("senderThreadId")
+                or item.get("visibility", "local") != "local" or item.get("createdBy", "agent") != "agent"
+                or item.get("sourceThreadId", thread["threadId"]) != thread["threadId"]
+                or item.get("phase", "final") not in ("final_answer", "final")
+                or not isinstance(item.get("text"), str)
+                or item["text"].replace("\r\n", "\n").removesuffix("\n") != expected_text):
+            continue
+        completed = timestamp(run.get("completedAt"), "T3 completion time")
+        fresh(completed.timestamp())
+        if item.get("updatedAt"):
+            updated = timestamp(item["updatedAt"])
+            fresh(updated.timestamp())
+            if updated > completed + dt.timedelta(seconds=1):
+                raise ProtocolError("T3 message changed after completion")
+        yield text(item.get("messageId") or item.get("itemId"), "T3 message ID")
+
+
 def _verify_chat_delivery(readback, intent, fresh, attempted_seconds):
     native = _native_delivery(readback)
-    if native.get("thread", {}).get("id") != intent["thread_id"]:
-        raise ProtocolError("Native chat readback belongs to another chat")
+    thread = native.get("thread", {})
     expected_text = intent["bodies"]["text/markdown"].removesuffix("\n")
+    if "threadId" in thread:
+        matches = list(_t3_final_messages(native, intent, fresh, expected_text))
+    elif thread.get("id") == intent["thread_id"]:
+        matches = _codex_final_messages(native, expected_text, fresh, attempted_seconds)
+    else:
+        raise ProtocolError("Native chat readback belongs to another chat")
+    if len(matches) != 1:
+        raise ProtocolError("Expected one exact completed assistant report in native chat readback")
+    return native, {"channel": "chat", "thread_id": intent["thread_id"], "message_id": matches[0],
+                    "body_sha256": hashlib.sha256(intent["bodies"]["text/markdown"].encode()).hexdigest()}
+
+
+def _codex_final_messages(native, expected_text, fresh, attempted_seconds):
     matches = []
     def scan(value):
         if isinstance(value, dict):
-            if value.get("type") == "agentMessage" and value.get("phase") in {"final_answer", "final"} and value.get("text", "").replace("\r\n", "\n").removesuffix("\n") == expected_text:
+            if (value.get("type") == "agentMessage" and value.get("phase") in {"final_answer", "final"}
+                    and value.get("status", "completed") == "completed" and not value.get("error")
+                    and isinstance(value.get("text"), str)
+                    and value["text"].replace("\r\n", "\n").removesuffix("\n") == expected_text):
                 if value.get("id"):
                     matches.append(value["id"])
             for child in value.values():
@@ -622,7 +773,7 @@ def _verify_chat_delivery(readback, intent, fresh, attempted_seconds):
         elif isinstance(value, list):
             for child in value:
                 scan(child)
-    for turn in native.get("turns", []):
+    for turn in native.get("turns", native["thread"].get("turns", [])):
         if turn.get("status") != "completed" or turn.get("error"):
             continue
         completed_at = turn.get("completedAt")
@@ -630,9 +781,7 @@ def _verify_chat_delivery(readback, intent, fresh, attempted_seconds):
             continue
         fresh(completed_at)
         scan(turn.get("items"))
-    if len(set(matches)) != 1:
-        raise ProtocolError("Expected one exact completed assistant report in native chat readback")
-    return native, {"channel": "chat", "thread_id": intent["thread_id"], "message_id": matches[0]}
+    return list(set(matches))
 
 
 def _verify_sent_delivery(readback, intent, fresh, _attempted_seconds):

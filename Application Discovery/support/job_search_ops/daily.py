@@ -43,7 +43,7 @@ def feed_counts(data, name):
     return total, seen
 
 
-def slot_input(root, workbook_id, source, slot, consumed):
+def slot_input(root, workbook_id, source, slot, consumed, superseded=()):
     scope = root / "staging" / source
     marker = q.read(scope / "slots" / (slot + ".json"))
     rid = marker["run_id"]
@@ -57,10 +57,21 @@ def slot_input(root, workbook_id, source, slot, consumed):
     for entry in (marker, ready):
         if (entry["slot_key"], entry["run_id"], entry["source"]) != (slot, rid, source):
             raise q.ProtocolError("Wrong collector slot")
+    evidence = ready.get("applied_check_evidence")
+    if ready.get("research_only") is not False or ready.get("writer_policy_status") != "active":
+        raise q.ProtocolError("Collector requires active writer policy and research_only=false")
+    if not isinstance(evidence, (str, list, dict)) or not evidence or (isinstance(evidence, str) and not evidence.strip()):
+        raise q.ProtocolError("Missing applied check evidence")
     packet = verified(path, dict(path=ready["packet_path"], sha256=ready["packet_sha256"]))
     if (packet["source"] != source or packet["workbook_id"] != workbook_id
             or ready["workbook_id"] != workbook_id or packet["policy"]["version"] != ready["policy_version"]):
         raise q.ProtocolError("Collector binding changed")
+    for excluded in (superseded, marker.get("superseded_run_ids", []), ready.get("superseded_run_ids", []),
+                     packet.get("superseded_run_ids", [])):
+        if not isinstance(excluded, (tuple, list)) or not all(isinstance(i, str) for i in excluded):
+            raise q.ProtocolError("Invalid superseded run list")
+        if any(i in excluded for i in (rid, packet.get("packet_id"), packet.get("run_id"), packet.get("source_run_id"))):
+            raise q.ProtocolError("Superseded collector packet")
     report_helpers.packet_precheck(root, path)
     info = {"slot": slot, "source": source, "run_id": rid, "status": ready["status"],
             "packet": str(path), "sha256": ready["packet_sha256"], "consumed": rid in consumed,
@@ -96,7 +107,9 @@ def inputs(config, day):
     results, unique = [], set()
     for source, slot in slots:
         try:
-            info, ids = slot_input(root, wb, source, slot, sources.get(source, {}).get("consumed_run_ids", []))
+            history = sources.get(source, {})
+            info, ids = slot_input(root, wb, source, slot, history.get("consumed_run_ids", []),
+                                   history.get("superseded_run_ids", []))
             unique.update(ids)
         except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
             info = {"source": source, "slot": slot, "status": "unverified",
